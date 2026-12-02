@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fichiers</string>
+    <string name="channel_operations">Copies et déplacements</string>
+    <string name="update_install_canceled">Installation annulée. La mise à jour est déjà téléchargée : appuie sur « Installer » pour la reprendre.</string>
+    <string name="update_install_stuck">la fenêtre d\'installation d\'Android ne s\'est pas ouverte. Réessaie, ou installe l\'APK depuis la page GitHub du projet.</string>
+</resources>

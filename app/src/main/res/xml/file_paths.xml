@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fichiers partagés avec les autres applis (ouvrir, partager) : tout le stockage, carte SD et clés USB comprises -->
+<paths>
+    <root-path name="root" path="/" />
+    <cache-path name="cache" path="." />
+</paths>

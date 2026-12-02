@@ -1,0 +1,191 @@
+package app.fichiers.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.fichiers.data.Entry
+import app.fichiers.data.Fs
+import app.fichiers.data.Kind
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** « Aujourd'hui 14:02 », « Hier 09:15 », « 3 mars », « 3 mars 2024 ». */
+fun formatDate(ms: Long): String {
+    if (ms <= 0) return ""
+    val now = Calendar.getInstance()
+    val c = Calendar.getInstance().apply { timeInMillis = ms }
+    val time = SimpleDateFormat("HH:mm", Locale.FRENCH).format(Date(ms))
+    val sameYear = now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
+    val dayDiff = if (sameYear) now.get(Calendar.DAY_OF_YEAR) - c.get(Calendar.DAY_OF_YEAR) else 999
+    return when {
+        dayDiff == 0 -> "Aujourd'hui $time"
+        dayDiff == 1 -> "Hier $time"
+        sameYear -> SimpleDateFormat("d MMM", Locale.FRENCH).format(Date(ms))
+        else -> SimpleDateFormat("d MMM yyyy", Locale.FRENCH).format(Date(ms))
+    }
+}
+
+fun subtitle(e: Entry, detail: String?): String =
+    if (e.isDir) listOfNotNull(detail, formatDate(e.modified).ifBlank { null }).joinToString(" · ")
+    else "${formatDate(e.modified)} · ${Fs.formatSize(e.size)}"
+
+/**
+ * Liste ou grille de fichiers, avec sélection. [showPath] : afficher le dossier de chaque élément
+ * (recherche, catégories). [header] : contenu au-dessus (en pleine largeur).
+ */
+@Composable
+fun EntryList(
+    entries: List<Entry>,
+    details: Map<String, String>,
+    selection: Set<String>,
+    grid: Boolean,
+    onClick: (Entry) -> Unit,
+    onLongClick: (Entry) -> Unit,
+    listState: LazyListState,
+    gridState: LazyGridState,
+    modifier: Modifier = Modifier,
+    showPath: Boolean = false,
+    bottomPadding: androidx.compose.ui.unit.Dp = 96.dp,
+    header: (@Composable () -> Unit)? = null,
+) {
+    if (grid) {
+        LazyVerticalGrid(GridCells.Adaptive(108.dp), modifier.fillMaxSize(), gridState,
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = bottomPadding),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
+            items(entries, key = { it.path }) { e ->
+                GridCell(e, e.path in selection, selection.isNotEmpty(), { onClick(e) }, { onLongClick(e) })
+            }
+        }
+    } else {
+        LazyColumn(modifier.fillMaxSize(), listState, contentPadding = PaddingValues(bottom = bottomPadding)) {
+            if (header != null) item { header() }
+            items(entries, key = { it.path }) { e ->
+                EntryRow(e, details[e.path], e.path in selection, selection.isNotEmpty(), showPath, { onClick(e) }, { onLongClick(e) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EntryRow(
+    e: Entry,
+    detail: String?,
+    selected: Boolean,
+    selecting: Boolean,
+    showPath: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (selected) c.secondaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            FileThumb(e.file, e.isDir, 44.dp)
+            if (e.kind == Kind.VIDEO) Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
+                modifier = Modifier.align(Alignment.Center).size(18.dp))
+            if (selected) Icon(Icons.Rounded.CheckCircle, "Sélectionné", tint = c.primary,
+                modifier = Modifier.align(Alignment.BottomEnd).size(18.dp).background(c.surface, CircleShape))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.name, color = c.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(if (showPath) (e.file.parentFile?.name ?: "") + " · " + subtitle(e, detail) else subtitle(e, detail),
+                color = c.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selecting && !selected) Box(Modifier.size(20.dp).border(1.5.dp, c.outline, CircleShape))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GridCell(e: Entry, selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        Modifier.clip(RoundedCornerShape(14.dp))
+            .background(if (selected) c.secondaryContainer else c.surfaceContainerLow)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
+            if (e.isDir) KindBadge(Kind.FOLDER, 64.dp) else FileThumb(e.file, false, 96.dp, Modifier.fillMaxSize(), corner = 10.dp)
+            if (e.kind == Kind.VIDEO) Icon(Icons.Rounded.PlayCircle, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            if (selected) Icon(Icons.Rounded.CheckCircle, "Sélectionné", tint = c.primary,
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(c.surface, CircleShape))
+            else if (selecting) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp).border(1.5.dp, Color.White, CircleShape))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(e.name, color = c.onSurface, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
+            textAlign = TextAlign.Center, lineHeight = 16.sp, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Message centré pour une liste vide. */
+@Composable
+fun EmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, text: String? = null) {
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp).clip(CircleShape).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = c.onSurfaceVariant, modifier = Modifier.size(34.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(title, color = c.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        if (text != null) Text(text, color = c.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Titre de section. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp))
+}
