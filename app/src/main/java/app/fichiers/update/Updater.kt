@@ -81,7 +81,7 @@ class Updater(private val context: Context) {
                 )
             }
         } catch (t: Throwable) {
-            State.Error(t.message ?: t.javaClass.simpleName)
+            State.Error(friendly(t))
         }
     }
 
@@ -111,7 +111,7 @@ class Updater(private val context: Context) {
             if (attempt == mine && _state.value == State.Installing) backToInstall(context.getString(app.fichiers.R.string.update_install_stuck))
         } catch (t: Throwable) {
             installing = null
-            _state.value = State.Error(t.message ?: t.javaClass.simpleName)
+            _state.value = State.Error(friendly(t))
         } finally {
             busy.set(false)
         }
@@ -272,4 +272,12 @@ class InstallReceiver : BroadcastReceiver() {
                 ?.onInstallFailed(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), keepFile = false)
         }
     }
+}
+
+/** Message compréhensible pour une vérification ou un téléchargement qui échoue. */
+internal fun friendly(t: Throwable): String = when (t) {
+    is java.net.UnknownHostException, is java.net.ConnectException, is java.net.NoRouteToHostException ->
+        "Pas d'accès à Internet. Vérifie ta connexion, ou l'autorisation « Réseau » de Fichiers dans les réglages d'Android."
+    is java.net.SocketTimeoutException -> "La connexion est trop lente ou a été coupée. Réessaie un peu plus tard."
+    else -> t.message ?: t.javaClass.simpleName
 }
