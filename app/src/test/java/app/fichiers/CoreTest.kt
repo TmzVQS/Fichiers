@@ -404,4 +404,17 @@ class CoreTest {
     @Test fun passwordExceptionMessages() {
         assertEquals("Mot de passe incorrect", PasswordNeededException(true).message)
     }
+
+    @org.junit.Test fun changelogSinceInstalled() {
+        val json = org.json.JSONArray("""[
+            {"tag_name":"v2.0.7","body":"- Moins de place"},
+            {"tag_name":"v2.1.0-beta","body":"essai","prerelease":true},
+            {"tag_name":"v2.0.6","body":"- Progression"},
+            {"tag_name":"v2.0.10","body":""},
+            {"tag_name":"v2.0.5","body":"- Texte"},
+            {"tag_name":"v2.0.8","body":"brouillon","draft":true}]""")
+        org.junit.Assert.assertEquals("Version 2.0.10\n\nVersion 2.0.7\n- Moins de place\n\nVersion 2.0.6\n- Progression",
+            app.fichiers.update.Updater.changelog(json, "2.0.5"))
+        org.junit.Assert.assertEquals("", app.fichiers.update.Updater.changelog(json, "2.0.10"))
+    }
 }

@@ -76,13 +76,26 @@ class Updater(private val context: Context) {
                 val abi = Build.SUPPORTED_ABIS.firstOrNull { a -> apks.any { it.getString("name").contains(a) } }
                 val asset = apks.firstOrNull { abi != null && it.getString("name").contains(abi) } ?: apks.firstOrNull()
                     ?: error("Aucun APK dans cette version")
+                // Nouveautés de toutes les versions depuis celle installée (pas seulement la dernière)
+                val notes = runCatching { allNotesSince(BuildConfig.VERSION_NAME) }.getOrNull()?.ifBlank { null } ?: json.optString("body")
                 State.Available(
-                    Release(version, json.optString("body"), asset.getString("browser_download_url"), asset.optLong("size"))
+                    Release(version, notes, asset.getString("browser_download_url"), asset.optLong("size"))
                 )
             }
         } catch (t: Throwable) {
             State.Error(friendly(t))
         }
+    }
+
+    /** Notes des versions publiées plus récentes que [current], de la plus récente à la plus ancienne. */
+    private fun allNotesSince(current: String): String {
+        val body = Http.client.newCall(
+            Request.Builder().url("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=30")
+                .header("User-Agent", Http.userAgent)
+                .header("Accept", "application/vnd.github+json")
+                .build()
+        ).execute().use { r -> if (!r.isSuccessful) error("HTTP ${r.code}"); r.body.string() }
+        return changelog(org.json.JSONArray(body), current)
     }
 
     /** Télécharge l'APK puis demande à Android de l'installer (confirmation de l'utilisateur). */
@@ -231,6 +244,18 @@ class Updater(private val context: Context) {
     companion object {
         private const val INSTALL_TIMEOUT_MS = 45_000L
         private const val RETURN_GRACE_MS = 2_500L
+
+        /**
+         * Nouveautés cumulées : « Version x.y.z » suivie de ses notes, pour chaque version publiée
+         * (ni brouillon ni préversion) plus récente que [current].
+         */
+        fun changelog(releases: org.json.JSONArray, current: String): String =
+            (0 until releases.length()).map { releases.getJSONObject(it) }
+                .filter { !it.optBoolean("draft") && !it.optBoolean("prerelease") }
+                .map { it.optString("tag_name").removePrefix("v") to it.optString("body").trim() }
+                .filter { (v, _) -> v.isNotBlank() && compare(v, current) > 0 }
+                .sortedWith { a, b -> compare(b.first, a.first) }
+                .joinToString("\n\n") { (v, notes) -> "Version $v" + if (notes.isBlank()) "" else "\n" + notes }
 
         /** Compare deux versions « x.y.z ». */
         fun compare(a: String, b: String): Int {
