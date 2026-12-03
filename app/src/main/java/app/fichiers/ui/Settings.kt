@@ -1,5 +1,8 @@
 package app.fichiers.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.LinearProgressIndicator
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
@@ -85,7 +88,6 @@ fun SettingsScreen(vm: MainViewModel) {
                             Updater.State.UpToDate -> "Fichiers est à jour."
                             is Updater.State.Error -> "Vérification impossible : ${u.message}"
                             is Updater.State.Available -> u.note ?: "Version ${u.release.version} disponible"
-                            is Updater.State.Downloading -> "Téléchargement…"
                             else -> "Depuis les versions publiées sur GitHub"
                         }, fontSize = 13.sp, color = c.onSurfaceVariant)
                     }
@@ -95,6 +97,19 @@ fun SettingsScreen(vm: MainViewModel) {
                         is Updater.State.Available -> TextButton(onClick = { vm.installUpdate(u.release) }) { Text("Installer") }
                         else -> TextButton(onClick = vm::checkUpdate) { Text("Rechercher") }
                     }
+                }
+                // Où en est l'installation : barre et pourcentage, puis confirmation d'Android
+                when (val u = update) {
+                    is Updater.State.Downloading -> Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+                        Text("Téléchargement de la version ${u.release.version} : ${(u.progress * 100).toInt()} %", fontSize = 13.sp, color = c.primary)
+                        LinearProgressIndicator({ u.progress }, Modifier.fillMaxWidth().padding(top = 6.dp))
+                    }
+                    Updater.State.Installing -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Installation… confirme dans la fenêtre d'Android si elle s'affiche.", fontSize = 13.sp, color = c.primary)
+                    }
+                    else -> {}
                 }
                 SwitchRow("Vérifier à l'ouverture", null, auto) { vm.store.setAutoCheckUpdates(it) }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
