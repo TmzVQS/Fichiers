@@ -92,6 +92,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
     implementation(libs.coil.video)
     implementation(libs.commons.compress)
     implementation(libs.xz)

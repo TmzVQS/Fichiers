@@ -49,6 +49,8 @@ sealed interface Screen {
     data class TextEditor(val path: String) : Screen
     data class ImageViewer(val paths: List<String>, val index: Int) : Screen
     data class ArchiveView(val path: String) : Screen
+    data class MediaPlayer(val paths: List<String>, val index: Int) : Screen
+    data class Pdf(val path: String) : Screen
 }
 
 enum class Tab { BROWSE, CLEAN, VAULT }

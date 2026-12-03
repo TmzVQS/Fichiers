@@ -1,10 +1,17 @@
 package app.fichiers.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -222,27 +229,57 @@ fun ImageViewerScreen(vm: MainViewModel, paths: List<String>, start: Int, showDi
 private fun ZoomableImage(file: File, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    /** Taille de l'image affichée (connue une fois chargée). */
+    var img by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Unspecified) }
     val context = LocalContext.current
+    /** Déplacement possible : jusqu'aux bords de l'image agrandie, jamais au-delà (sinon on ne voit plus que du noir). */
+    fun clamp(o: Offset, sc: Float): Offset {
+        if (box.width == 0 || sc <= 1f) return Offset.Zero
+        val w = box.width.toFloat(); val h = box.height.toFloat()
+        val iw = if (img.isSpecified && img.width > 0f) img.width else w
+        val ih = if (img.isSpecified && img.height > 0f) img.height else h
+        val fit = minOf(w / iw, h / ih)
+        val maxX = maxOf(0f, (iw * fit * sc - w) / 2f)
+        val maxY = maxOf(0f, (ih * fit * sc - h) / 2f)
+        return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+    }
     Box(Modifier.fillMaxSize()
+        .onSizeChanged { box = it }
         .pointerInput(file) {
             detectTapGestures(onTap = { onTap() }, onDoubleTap = { tap ->
                 if (scale > 1f) { scale = 1f; offset = Offset.Zero }
-                else { scale = 2.5f; offset = (Offset(size.width / 2f, size.height / 2f) - tap) * 1.5f }
+                else { scale = 2.5f; offset = clamp((Offset(size.width / 2f, size.height / 2f) - tap) * 1.5f, 2.5f) }
             })
         }
         .pointerInput(file) {
-            detectTransformGestures { centroid, pan, zoom, _ ->
-                val newScale = (scale * zoom).coerceIn(1f, 6f)
-                // Le point sous les doigts reste en place pendant le zoom
-                offset = if (newScale == 1f) Offset.Zero else (offset + centroid - Offset(size.width / 2f, size.height / 2f)) * (newScale / scale) -
-                    (centroid - Offset(size.width / 2f, size.height / 2f)) + pan
-                scale = newScale
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    // Doigts levés : pas de centre ; le prendre donnerait un décalage « NaN » (image plus dessinée du tout)
+                    val centroid = event.calculateCentroid()
+                    if ((event.changes.size >= 2 || scale > 1f) && centroid.isSpecified) {
+                        val c = centroid - Offset(size.width / 2f, size.height / 2f)
+                        val newScale = (scale * zoom).coerceIn(1f, 6f)
+                        // Le point sous les doigts reste en place pendant le zoom
+                        val next = if (newScale == 1f) Offset.Zero else clamp((offset + c) * (newScale / scale) - c + pan, newScale)
+                        // Un doigt, au bord de l'image agrandie, vers l'extérieur : on laisse passer à l'image voisine
+                        val atEdge = event.changes.size == 1 && zoom == 1f && kotlin.math.abs(pan.x) > kotlin.math.abs(pan.y) && pan.x != 0f && next.x == offset.x
+                        offset = next
+                        scale = newScale
+                        if (!atEdge) event.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
             }
         }) {
         AsyncImage(
             model = ImageRequest.Builder(context).data(file).size(2560).build(),
             contentDescription = file.name,
             contentScale = ContentScale.Fit,
+            onSuccess = { img = it.painter.intrinsicSize },
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
             },

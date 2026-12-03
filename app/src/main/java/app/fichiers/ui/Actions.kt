@@ -52,7 +52,7 @@ sealed interface DialogState {
     data class NoApp(val file: File) : DialogState
 }
 
-/** Ouvre un élément selon son type : dossier, archive, APK, texte, image, sinon l'appli par défaut. */
+/** Ouvre un élément selon son type : dossier, archive, APK, texte, image, musique, vidéo, PDF, sinon l'appli par défaut. */
 fun openEntry(vm: MainViewModel, context: android.content.Context, e: Entry, siblings: List<Entry>, showDialog: (DialogState) -> Unit, onPick: ((List<File>) -> Unit)?) {
     if (vm.selection.value.isNotEmpty()) { vm.toggleSelect(e.path); return }
     if (e.isDir) { vm.openFolder(e.file); return }
@@ -68,6 +68,12 @@ fun openEntry(vm: MainViewModel, context: android.content.Context, e: Entry, sib
             val images = siblings.filter { it.kind == Kind.IMAGE }
             vm.push(Screen.ImageViewer(images.map { it.path }, images.indexOfFirst { it.path == e.path }.coerceAtLeast(0)))
         }
+        // Musique et vidéos : lecteur intégré ; les autres du même genre dans le dossier suivent
+        e.kind == Kind.AUDIO || e.kind == Kind.VIDEO -> {
+            val same = siblings.filter { it.kind == e.kind }
+            vm.push(Screen.MediaPlayer(same.map { it.path }, same.indexOfFirst { it.path == e.path }.coerceAtLeast(0)))
+        }
+        e.kind == Kind.PDF -> vm.push(Screen.Pdf(e.path))
         else -> if (!Opener.view(context, e.file)) showDialog(DialogState.NoApp(e.file))
     }
 }

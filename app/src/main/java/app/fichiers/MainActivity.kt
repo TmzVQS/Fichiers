@@ -86,6 +86,8 @@ import app.fichiers.ui.FolderScreen
 import app.fichiers.ui.HomeScreen
 import app.fichiers.ui.Immersive
 import app.fichiers.ui.ImageViewerScreen
+import app.fichiers.ui.PdfScreen
+import app.fichiers.ui.MediaPlayerScreen
 import app.fichiers.ui.MainViewModel
 import app.fichiers.ui.PasswordDialog
 import app.fichiers.ui.Screen
@@ -201,6 +203,8 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                         Screen.Settings -> SettingsScreen(vm)
                         is Screen.TextEditor -> TextEditorScreen(vm, current.path)
                         is Screen.ImageViewer -> ImageViewerScreen(vm, current.paths, current.index, showDialog)
+                        is Screen.MediaPlayer -> androidx.compose.runtime.key(current) { MediaPlayerScreen(vm, current.paths, current.index) }
+                        is Screen.Pdf -> androidx.compose.runtime.key(current) { PdfScreen(vm, current.path) }
                         is Screen.ArchiveView -> ArchiveScreen(vm, current.path)
                     }
                 }

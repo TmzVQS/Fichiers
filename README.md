@@ -33,6 +33,8 @@ Pensé pour GrapheneOS (et tout Android 11+), en remplacement de « Files by Goo
 | 🗑️ **Corbeille** | Ce que tu supprimes y reste 30 jours ; « Annuler » juste après, restauration à l'emplacement d'origine. |
 | 🗜️ **Archives** | Contenu des zip, 7z (même protégés par mot de passe), rar, tar, tar.gz/xz/bz2, gz… ; tout extraire ou seulement une partie ; création de zip. Protégé contre les archives piégées. |
 | 📝 **Visionneuses** | Éditeur de texte (enregistrement sûr), visionneuse de photos (balayer, zoomer), installation d'APK avec la version installée. |
+| 🎵 **Musique et vidéos** | Lecteur intégré : un appui et ça joue, avec la pochette du morceau ; précédent / suivant parmi les fichiers du dossier. Mis en pause quand l'écran s'éteint. |
+| 📄 **PDF** | Lecteur intégré : pages les unes sous les autres, numéro de page, pincer ou double-toucher pour zoomer. Pour un PDF protégé par mot de passe, « Ouvrir avec » une autre appli. |
 | 📎 **Joindre un fichier** | Les autres applis peuvent utiliser Fichiers pour choisir un fichier (filtré par type). |
 
 ### Nettoyer
