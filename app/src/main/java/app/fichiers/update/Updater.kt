@@ -87,6 +87,8 @@ class Updater(private val context: Context) {
 
     /** Télécharge l'APK puis demande à Android de l'installer (confirmation de l'utilisateur). */
     suspend fun downloadAndInstall(release: Release) = withContext(Dispatchers.IO) {
+        // Double appui sur « Installer » : une seule installation à la fois
+        if (busy.getAndSet(true)) return@withContext
         try {
             val dir = File(context.cacheDir, "update").apply { mkdirs() }
             val file = File(dir, "fichiers-${release.version}.apk")
@@ -99,15 +101,23 @@ class Updater(private val context: Context) {
             hiddenWhileInstalling = false
             val mine = ++attempt
             _state.value = State.Installing
-            install(file)
+            // Confirmation déjà demandée pour cette version et laissée ouverte en arrière-plan
+            // (retour à l'accueil) : on la remontre plutôt que d'en créer une autre
+            if (!reshowPending(release.version)) install(file, release.version)
+            // Confirmation demandée : un nouvel essai (après un refus) doit rester possible
+            busy.set(false)
             // Si la fenêtre de confirmation d'Android n'apparaît jamais, on ne laisse pas tourner indéfiniment
             delay(INSTALL_TIMEOUT_MS)
             if (attempt == mine && _state.value == State.Installing) backToInstall(context.getString(app.fichiers.R.string.update_install_stuck))
         } catch (t: Throwable) {
             installing = null
             _state.value = State.Error(t.message ?: t.javaClass.simpleName)
+        } finally {
+            busy.set(false)
         }
     }
+
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Télécharge l'APK dans un fichier temporaire, renommé seulement une fois complet. */
     private fun download(release: Release, file: File) {
@@ -139,8 +149,30 @@ class Updater(private val context: Context) {
             if (!part.renameTo(file)) error("Téléchargement incomplet")
     }
 
-    private fun install(apk: File) {
+    /** Fenêtre de confirmation d'Android en attente : session, version, et l'écran à rouvrir. */
+    private data class Pending(val sessionId: Int, val version: String, val confirm: Intent)
+    @Volatile private var pending: Pending? = null
+    @Volatile private var committing: Pair<Int, String>? = null
+
+    /** Appelé par [InstallReceiver] quand Android demande la confirmation de l'utilisateur. */
+    internal fun onConfirmationNeeded(sessionId: Int, confirm: Intent) {
+        val c = committing
+        if (c != null && c.first == sessionId) pending = Pending(sessionId, c.second, confirm)
+    }
+
+    private fun reshowPending(version: String): Boolean {
+        val p = pending ?: return false
+        val alive = p.version == version && context.packageManager.packageInstaller.getSessionInfo(p.sessionId) != null
+        if (!alive) { pending = null; return false }
+        return runCatching { context.startActivity(Intent(p.confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    private fun install(apk: File, version: String) {
+        pending = null
         val installer = context.packageManager.packageInstaller
+        // Demandes d'installation restées en attente (confirmation fermée, appli coupée…) :
+        // Android refuserait la nouvelle (« duplicate package in pending install request »)
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -148,6 +180,7 @@ class Updater(private val context: Context) {
             }
         }
         val id = installer.createSession(params)
+        committing = id to version
         installer.openSession(id).use { session ->
             session.openWrite("fichiers.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
@@ -223,6 +256,8 @@ class InstallReceiver : BroadcastReceiver() {
                 } else {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
+                val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+                if (confirm != null) (context.applicationContext as? app.fichiers.FichiersApp)?.updater?.onConfirmationNeeded(session, Intent(confirm))
                 val shown = confirm != null && runCatching {
                     context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.isSuccess
