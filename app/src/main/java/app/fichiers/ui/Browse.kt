@@ -104,7 +104,8 @@ fun HomeScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDial
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, tint = c.onSurfaceVariant)
                 Spacer(Modifier.width(12.dp))
-                Text("Rechercher dans le téléphone", color = c.onSurfaceVariant, fontSize = 16.sp)
+                Text("Rechercher dans le téléphone", color = c.onSurfaceVariant, fontSize = 16.sp, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
         item {
@@ -119,7 +120,10 @@ fun HomeScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDial
                                 KindBadge(cat.kind, 40.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column {
-                                    Text(cat.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.onSurface, maxLines = 1)
+                                    // Une ligne qui rapetisse avec un gros texte (« Téléchargés » ne se coupe plus en « Téléchar »)
+                                    androidx.compose.foundation.text.BasicText(cat.label, maxLines = 1, softWrap = false,
+                                        style = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.onSurface),
+                                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 15.sp, stepSize = 0.5.sp))
                                     Text(if (s == null) "…" else Fs.formatSize(s.second), fontSize = 12.sp, color = c.onSurfaceVariant)
                                 }
                             }
