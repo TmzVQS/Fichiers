@@ -10,3 +10,6 @@ keystore.properties
 .DS_Store
 /release/
 .kotlin/
+
+# Ancienne clé de signature (gardée sur ce Mac seulement)
+.ancienne-cle*/
