@@ -34,7 +34,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Un fichier du coffre (nom et emplacement d'origine chiffrés avec le reste). */
-data class VaultItem(val id: String, val name: String, val originalPath: String, val size: Long, val added: Long) {
+data class VaultItem(val id: String, val name: String, val originalPath: String, val size: Long, val added: Long, /** Date du fichier, rendue à la sortie (0 : inconnue). */ val date: Long = 0) {
     val kind: Kind get() = Kinds.kindOf(name)
 }
 
@@ -71,7 +71,7 @@ class Vault(private val context: Context) {
 
     // ---------------------------------------------------------------- Création, déverrouillage
 
-    suspend fun create(pin: String) = withContext(Dispatchers.Default) {
+    suspend fun create(pin: String) = finishing { withContext(Dispatchers.Default) {
         lock.withLock {
             if (keysFile.exists()) throw IOException("Le coffre existe déjà")
             dir.mkdirs(); dataDir.mkdirs(); thumbDir.mkdirs()
@@ -83,9 +83,9 @@ class Vault(private val context: Context) {
                 .put("pin", b64(VaultCrypto.seal(master, kek))).put("fails", 0).put("until", 0))
             key = master
             saveIndex(emptyList())
-            _state.value = State.Unlocked(emptyList())
+            show(emptyList())
         }
-    }
+    } }
 
     /** Temps d'attente restant avant un nouvel essai (ms), après trop d'erreurs. */
     fun waitMs(): Long = (readKeys()?.optLong("until") ?: 0L).minus(System.currentTimeMillis()).coerceAtLeast(0)
@@ -113,8 +113,29 @@ class Vault(private val context: Context) {
     fun failures(): Int = readKeys()?.optInt("fails") ?: 0
 
     private fun open(master: ByteArray) {
-        key = master
-        _state.value = State.Unlocked(loadIndex())
+        synchronized(this) { lockAfter = false; key = master }
+        show(try { loadIndex() } catch (e: Exception) { synchronized(this) { wipe() }; throw e })
+    }
+
+    /** Contenu du coffre, tenu à jour même s'il vient d'être refermé pendant un chiffrement. */
+    @Volatile private var content: List<VaultItem> = emptyList()
+
+    private fun show(list: List<VaultItem>) { synchronized(this) { content = list; if (!lockAfter) _state.value = State.Unlocked(list) } }
+
+    // Un ajout, une sortie ou une suppression en cours garde la clé jusqu'au bout : l'effacer au milieu (appli
+    // quittée pendant le chiffrement d'une longue vidéo) faisait échouer tout ce qui restait.
+    private var working = 0
+    private var lockAfter = false
+
+    private suspend fun <T> finishing(block: suspend () -> T): T {
+        synchronized(this) { working++ }
+        try { return block() } finally { synchronized(this) { if (--working == 0 && lockAfter) wipe() } }
+    }
+
+    private fun wipe() {
+        val k = key
+        key = null; content = emptyList(); lockAfter = false
+        k?.fill(0)
     }
 
     /** Vrai pendant que le sélecteur d'Android est ouvert pour ajouter des fichiers : on ne verrouille pas. */
@@ -123,10 +144,9 @@ class Vault(private val context: Context) {
     /** Départ de l'appli : verrouillage, sauf pendant un ajout par le sélecteur d'Android. */
     fun onAppHidden() { if (!holdOpen) lockNow() }
 
-    fun lockNow() {
-        key?.fill(0)
-        key = null
+    fun lockNow() = synchronized(this) {
         if (keysFile.exists()) _state.value = State.Locked
+        if (key != null && working > 0) lockAfter = true else wipe()
     }
 
     /** Efface les fichiers déchiffrés pour d'autres applis. */
@@ -215,21 +235,21 @@ class Vault(private val context: Context) {
 
     private fun requireKey() = key ?: throw IOException("Le coffre est verrouillé")
 
-    private fun items(): List<VaultItem> = (state.value as? State.Unlocked)?.items.orEmpty()
+    private fun items(): List<VaultItem> = content
 
     /** Met des fichiers au coffre ; les originaux sont ensuite supprimés. Renvoie le nombre ajouté. */
-    suspend fun addFiles(files: List<File>, onProgress: (Int) -> Unit = {}): Int = withContext(Dispatchers.IO) {
+    suspend fun addFiles(files: List<File>, onProgress: (Int) -> Unit = {}): Int = finishing { withContext(Dispatchers.IO) {
         var added = 0
         files.forEachIndexed { i, f ->
             onProgress(i)
-            val item = add(f.name, f.path, f.length(), { f.inputStream() }, thumbSource = { thumbnail(f, null) })
+            val item = add(f.name, f.path, f.length(), f.lastModified(), { f.inputStream() }, thumbSource = { thumbnail(f, null) })
             if (item != null) { added++; if (!f.delete()) Fs.deleteRecursive(f) }
         }
         added
-    }
+    } }
 
     /** Ajout depuis le sélecteur d'Android (contenu). L'original est supprimé si possible. */
-    suspend fun addUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addUri(uri: Uri): Boolean = finishing { withContext(Dispatchers.IO) {
         val cr = context.contentResolver
         var name = "Fichier"
         var size = -1L
@@ -238,34 +258,41 @@ class Vault(private val context: Context) {
                 if (c.moveToFirst()) { name = c.getString(0) ?: name; size = c.getLong(1) }
             }
         }
-        val item = add(name, "", size, { cr.openInputStream(uri) ?: throw IOException("Fichier illisible") }, thumbSource = { thumbnail(null, uri) })
+        val item = add(name, "", size, 0, { cr.openInputStream(uri) ?: throw IOException("Fichier illisible") }, thumbSource = { thumbnail(null, uri) })
             ?: return@withContext false
         // On tente de supprimer l'original (permis par le sélecteur d'Android pour la plupart des fichiers)
         runCatching { android.provider.DocumentsContract.deleteDocument(cr, uri) }.getOrDefault(false).also {
             if (!it) lastKeptOriginal = true
         }
         item.id.isNotEmpty()
-    }
+    } }
+
+    /** Plusieurs fichiers du sélecteur, d'une traite (le coffre ne se referme qu'après le dernier). Renvoie le nombre ajouté. */
+    suspend fun addUris(uris: List<Uri>): Int = finishing { uris.count { addUri(it) } }
 
     /** Vrai si un original n'a pas pu être supprimé lors du dernier ajout. */
     @Volatile var lastKeptOriginal = false
 
-    private suspend fun add(name: String, origin: String, size: Long, open: () -> InputStream, thumbSource: () -> Bitmap?): VaultItem? = lock.withLock {
+    private suspend fun add(name: String, origin: String, size: Long, date: Long, open: () -> InputStream, thumbSource: () -> Bitmap?): VaultItem? = lock.withLock {
         val k = requireKey()
         dataDir.mkdirs(); thumbDir.mkdirs()
         val id = UUID.randomUUID().toString()
         val out = File(dataDir, id)
         try {
             var written = 0L
-            open().use { input -> out.outputStream().buffered().use { VaultCrypto.encrypt(input, it, k, onBytes = { n -> written += n }) } }
+            open().use { input -> out.outputStream().use { file ->
+                val b = file.buffered()
+                VaultCrypto.encrypt(input, b, k, onBytes = { n -> written += n })
+                b.flush(); file.fd.sync() // vraiment écrit avant de supprimer l'original
+            } }
             thumbSource()?.let { bmp ->
                 val bytes = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
                 File(thumbDir, id).writeBytes(VaultCrypto.encryptBytes(bytes, k))
             }
-            val item = VaultItem(id, name, origin, if (size >= 0) size else written, System.currentTimeMillis())
+            val item = VaultItem(id, name, origin, if (size >= 0) size else written, System.currentTimeMillis(), date)
             val list = items() + item
             saveIndex(list)
-            _state.value = State.Unlocked(list)
+            show(list)
             item
         } catch (e: Exception) {
             out.delete(); File(thumbDir, id).delete()
@@ -309,14 +336,14 @@ class Vault(private val context: Context) {
 
     /** Copie en clair, pour l'ouvrir dans une autre appli (effacée au retour dans Fichiers). */
     suspend fun decryptForOpening(item: VaultItem): File = withContext(Dispatchers.IO) {
-        openDir.mkdirs()
-        val target = File(openDir, item.name)
+        // Un dossier par fichier : deux fichiers du même nom partagés ensemble ne s'écrasent pas
+        val target = File(File(openDir, item.id).apply { mkdirs() }, item.name)
         target.outputStream().use { out -> File(dataDir, item.id).inputStream().buffered().use { VaultCrypto.decrypt(it, out, requireKey()) } }
         target
     }
 
     /** Sort des fichiers du coffre : à leur place d'origine si elle existe, sinon dans Download/Coffre-fort. */
-    suspend fun export(selected: List<VaultItem>, fallbackDir: File): List<File> = withContext(Dispatchers.IO) {
+    suspend fun export(selected: List<VaultItem>, fallbackDir: File): List<File> = finishing { withContext(Dispatchers.IO) {
         val out = mutableListOf<File>()
         lock.withLock {
             val k = requireKey()
@@ -324,37 +351,40 @@ class Vault(private val context: Context) {
                 val parent = File(item.originalPath).parentFile?.takeIf { item.originalPath.isNotEmpty() && (it.isDirectory || it.mkdirs()) } ?: fallbackDir.also { it.mkdirs() }
                 val target = Fs.uniqueTarget(parent, item.name, false)
                 try {
-                    target.outputStream().use { o -> File(dataDir, item.id).inputStream().buffered().use { VaultCrypto.decrypt(it, o, k) } }
+                    target.outputStream().use { o -> File(dataDir, item.id).inputStream().buffered().use { VaultCrypto.decrypt(it, o, k) }; o.fd.sync() }
                 } catch (e: Exception) {
-                    target.delete(); throw IOException("${item.name} : ${e.message}")
+                    target.delete(); throw IOException("${item.name} : ${Fs.explain(e)}")
                 }
+                if (item.date > 0) target.setLastModified(item.date)
                 out += target
+                // Un par un : si le suivant échoue (plus de place…), la liste reste juste
+                val list = items().filter { it.id != item.id }
+                saveIndex(list)
+                show(list)
                 File(dataDir, item.id).delete(); File(thumbDir, item.id).delete()
             }
-            val list = items().filter { i -> selected.none { it.id == i.id } }
-            saveIndex(list)
-            _state.value = State.Unlocked(list)
         }
         out
-    }
+    } }
 
-    suspend fun delete(selected: List<VaultItem>) = withContext(Dispatchers.IO) {
+    suspend fun delete(selected: List<VaultItem>) = finishing { withContext(Dispatchers.IO) {
         lock.withLock {
             requireKey()
             selected.forEach { File(dataDir, it.id).delete(); File(thumbDir, it.id).delete() }
             val list = items().filter { i -> selected.none { it.id == i.id } }
             saveIndex(list)
-            _state.value = State.Unlocked(list)
+            show(list)
         }
-    }
+    } }
 
-    suspend fun rename(item: VaultItem, name: String) = withContext(Dispatchers.IO) {
+    suspend fun rename(item: VaultItem, name: String) = finishing { withContext(Dispatchers.IO) {
         lock.withLock {
+            requireKey()
             val list = items().map { if (it.id == item.id) it.copy(name = name) else it }
             saveIndex(list)
-            _state.value = State.Unlocked(list)
+            show(list)
         }
-    }
+    } }
 
     /** Supprime le coffre et tout son contenu (code oublié). */
     fun destroy() {
@@ -369,10 +399,11 @@ class Vault(private val context: Context) {
 
     private fun saveIndex(list: List<VaultItem>) {
         val json = JSONArray().apply {
-            list.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("from", it.originalPath).put("size", it.size).put("at", it.added)) }
+            list.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("from", it.originalPath).put("size", it.size).put("at", it.added).put("date", it.date)) }
         }
         val tmp = File(dir, "index.tmp")
-        tmp.writeBytes(VaultCrypto.seal(json.toString().toByteArray(), requireKey()))
+        val sealed = VaultCrypto.seal(json.toString().toByteArray(), requireKey())
+        tmp.outputStream().use { it.write(sealed); it.fd.sync() }
         if (!tmp.renameTo(indexFile)) { indexFile.delete(); tmp.renameTo(indexFile) }
     }
 
@@ -381,7 +412,7 @@ class Vault(private val context: Context) {
         val a = JSONArray(String(VaultCrypto.open(indexFile.readBytes(), requireKey())))
         return (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            VaultItem(o.getString("id"), o.getString("name"), o.optString("from"), o.optLong("size"), o.optLong("at"))
+            VaultItem(o.getString("id"), o.getString("name"), o.optString("from"), o.optLong("size"), o.optLong("at"), o.optLong("date"))
         }.filter { File(dataDir, it.id).exists() }.sortedByDescending { it.added }
     }
 

@@ -21,6 +21,9 @@ data class Progress(
     val totalItems: Int,
     val current: String,
 ) {
+    /** « 12 Mo sur 98 Mo », ou « 3 sur 12 » quand on compte des éléments (suppression). */
+    val label: String get() = if (totalBytes > 0) "${Fs.formatSize(doneBytes)} sur ${Fs.formatSize(totalBytes)}" else "$doneItems sur $totalItems"
+    val measurable: Boolean get() = totalBytes > 0 || totalItems > 1
     val fraction: Float get() = if (totalBytes <= 0) (if (totalItems == 0) 0f else doneItems.toFloat() / totalItems) else (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
 }
 
@@ -72,7 +75,7 @@ class Transfer(
             } catch (e: Fs.CancelledException) {
                 throw kotlinx.coroutines.CancellationException("Annulé")
             } catch (e: IOException) {
-                errors += "${src.name} : ${e.message ?: "erreur d'écriture"}"
+                errors += "${src.name} : ${Fs.explain(e)}"
             }
             doneItems++
             report(src.name)
@@ -95,7 +98,7 @@ class Transfer(
                     else if (!Fs.deleteRecursive(target)) throw IOException("impossible de remplacer ${target.name}")
                 ConflictChoice.REPLACE -> if (!src.isDirectory && !target.isDirectory) {
                     replaceFile(src, target, move, cancelled); return
-                } else if (!Fs.deleteRecursive(target)) throw IOException("impossible de remplacer ${target.name}")
+                } else { replaceOther(src, target, move, cancelled); return }
             }
         }
         if (move && src.renameTo(target)) {
@@ -140,6 +143,25 @@ class Transfer(
         if (!target.delete() || !tmp.renameTo(target)) { tmp.delete(); throw IOException("impossible de remplacer ${target.name}") }
         created += target
         if (move) { if (src.delete()) removed += src }
+    }
+
+    /**
+     * Un dossier et un fichier du même nom : l'ancien est mis de côté et n'est effacé qu'une fois le nouveau en place.
+     * Refusé si l'ancien contient ce qu'on déplace (il serait effacé avec).
+     */
+    private suspend fun replaceOther(src: File, target: File, move: Boolean, cancelled: () -> Boolean) {
+        if (Fs.isInside(src, target)) throw IOException("impossible de remplacer le dossier qui le contient")
+        val backup = Fs.uniqueTarget(target.parentFile!!, ".${target.name}.ancien", true)
+        if (!target.renameTo(backup)) throw IOException("impossible de remplacer ${target.name}")
+        try {
+            item(src, target, move, cancelled, top = false)
+        } catch (t: Throwable) {
+            // Déplacement interrompu : ce qui est déjà arrivé n'est plus à l'ancien endroit, on n'y touche pas
+            if (!move) Fs.deleteRecursive(target)
+            backup.renameTo(Fs.uniqueTarget(target.parentFile!!, target.name, backup.isDirectory))
+            throw t
+        }
+        Fs.deleteRecursive(backup)
     }
 
     private suspend fun choose(c: Conflict): ConflictChoice {

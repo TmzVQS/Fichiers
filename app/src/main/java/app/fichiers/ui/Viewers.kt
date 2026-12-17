@@ -107,20 +107,25 @@ fun TextEditorScreen(vm: MainViewModel, path: String) {
     val c = MaterialTheme.colorScheme
     val file = File(path)
     val scope = rememberCoroutineScope()
-    var original by remember { mutableStateOf<String?>(null) }
-    var text by remember { mutableStateOf("") }
-    var readOnly by remember { mutableStateOf<String?>(null) }
+    // Texte en cours gardé par l'appli : tourner le téléphone ou passer en thème sombre ne l'efface pas
+    val draft = remember { vm.drafts.getOrPut(path) { MainViewModel.Draft() } }
+    var original by draft.original
+    var text by draft.text
+    var readOnly by draft.readOnly
     var wrap by remember { mutableStateOf(true) }
     var askSave by remember { mutableStateOf(false) }
-    var charset by remember { mutableStateOf(Charsets.UTF_8) }
+    var charset by draft.charset
     LaunchedEffect(path) {
+        if (original != null) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             val bytes = runCatching {
                 if (file.length() > MAX_EDIT_BYTES) file.inputStream().use { input ->
                     // Début du fichier seulement (readNBytes n'existe qu'à partir d'Android 13)
                     val buf = ByteArray(200_000); var n = 0
                     while (n < buf.size) { val r = input.read(buf, n, buf.size - n); if (r < 0) break; n += r }
-                    buf.copyOf(n)
+                    // Coupé à une fin de ligne : jamais au milieu d'une lettre accentuée
+                    val end = (n - 1 downTo 0).firstOrNull { buf[it] == '\n'.code.toByte() } ?: n
+                    buf.copyOf(end)
                 } else file.readBytes()
             }.getOrElse { readOnly = "Lecture impossible : ${it.message}"; ByteArray(0) }
             if (file.length() > MAX_EDIT_BYTES) readOnly = "Fichier trop gros pour être modifié (${Fs.formatSize(file.length())}) : seul le début est affiché."
@@ -139,11 +144,13 @@ fun TextEditorScreen(vm: MainViewModel, path: String) {
     fun save(then: () -> Unit = {}) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
+                // Vieux fichier (Latin-1) où l'on a ajouté « € », un émoji… : enregistré en UTF-8, sinon ils deviendraient « ? »
+                if (!charset.newEncoder().canEncode(text)) charset = Charsets.UTF_8
+                val tmp = File(file.parentFile, ".${file.name}.enregistrement")
                 runCatching {
-                    val tmp = File(file.parentFile, ".${file.name}.enregistrement")
                     tmp.writeText(text, charset)
                     if (!tmp.renameTo(file)) { file.writeText(text, charset); tmp.delete() }
-                }.isSuccess
+                }.onFailure { tmp.delete() }.isSuccess
             }
             if (ok) { original = text; Operations.post(Message("Enregistré")); Operations.scan(vm.getApplication(), listOf(file)); then() }
             else Operations.post(Message("Enregistrement impossible"))

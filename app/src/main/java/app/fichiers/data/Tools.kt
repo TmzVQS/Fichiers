@@ -10,6 +10,14 @@ object Duplicates {
 
     private const val PART = 16 * 1024
 
+    /** Empreintes déjà calculées (chemin, taille, date) : une nouvelle analyse ne relit que ce qui a changé. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private inline fun cached(kind: String, f: File, compute: () -> String): String {
+        val key = "$kind|${f.path}|${f.length()}|${f.lastModified()}"
+        return known[key] ?: compute().also { known[key] = it }
+    }
+
     /**
      * Groupes de fichiers identiques (au moins 2 par groupe), du plus « gaspilleur » au moins.
      * [onProgress] (traités, à traiter) ; [cancelled] arrête proprement.
@@ -27,12 +35,12 @@ object Duplicates {
         val result = mutableListOf<List<File>>()
         for (group in bySize) {
             if (cancelled()) break
-            val byPartial = group.groupBy { runCatching { partialHash(it) }.getOrNull() }.filterKeys { it != null }.values.filter { it.size > 1 }
+            val byPartial = group.groupBy { runCatching { cached("p", it) { partialHash(it) } }.getOrNull() }.filterKeys { it != null }.values.filter { it.size > 1 }
             for (candidates in byPartial) {
                 if (cancelled()) break
                 // Petits fichiers : l'empreinte partielle couvre déjà tout le contenu
                 val same = if (candidates.first().length() <= 2L * PART) listOf(candidates)
-                else candidates.groupBy { runCatching { fullHash(it, cancelled) }.getOrNull() }.filterKeys { it != null }.values.filter { it.size > 1 }
+                else candidates.groupBy { runCatching { cached("c", it) { fullHash(it, cancelled) } }.getOrNull() }.filterKeys { it != null }.values.filter { it.size > 1 }
                 result += same
             }
             done += group.size
@@ -79,6 +87,9 @@ object Duplicates {
 
 /** Dossiers vides (rien dedans, ou seulement d'autres dossiers vides). */
 object EmptyFolders {
+    /** Toujours vide au moment de supprimer ? (un fichier a pu y arriver depuis l'analyse) */
+    fun isEmpty(dir: File): Boolean = dir.listFiles()?.all { !Fs.isSymlink(it) && it.isDirectory && isEmpty(it) } == true
+
     fun find(root: File, cancelled: () -> Boolean = { false }): List<File> {
         val out = mutableListOf<File>()
         fun visit(dir: File): Boolean { // vrai si [dir] est vide
@@ -127,11 +138,12 @@ object BatchRename {
     /** Aperçu : (fichier, nouveau nom, problème éventuel). */
     fun preview(files: List<File>, rule: RenameRule): List<Triple<File, String, String?>> {
         val names = files.mapIndexed { i, f -> f to newName(f, rule, i) }
-        val leaving = files.map { it.canonicalPath }.toSet()
+        val count = names.groupingBy { (f, n) -> f.parent to n }.eachCount()
+        val leaving = files.mapTo(HashSet()) { it.path }
         return names.map { (f, n) ->
             val problem = Fs.nameError(n)
-                ?: if (names.count { it.second == n && it.first.parentFile == f.parentFile } > 1) "Deux fichiers auraient le même nom" else null
-                ?: File(f.parentFile, n).let { t -> if (t.name != f.name && t.exists() && t.canonicalPath !in leaving) "« $n » existe déjà" else null }
+                ?: if ((count[f.parent to n] ?: 0) > 1) "Deux fichiers auraient le même nom" else null
+                ?: File(f.parentFile, n).let { t -> if (t.name != f.name && t.exists() && t.path !in leaving) "« $n » existe déjà" else null }
             Triple(f, n, problem)
         }
     }

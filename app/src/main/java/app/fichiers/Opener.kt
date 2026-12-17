@@ -49,7 +49,10 @@ object Opener {
         intent.type = mime
         intent.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(intent, "Partager").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Des milliers de fichiers d'un coup : Android refuse (l'appli plantait)
+        runCatching { context.startActivity(Intent.createChooser(intent, "Partager").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
+            android.widget.Toast.makeText(context, "Trop de fichiers à partager d'un coup : compresse-les d'abord en zip.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Installation d'une APK par l'installateur d'Android (il demande l'autorisation la première fois). */

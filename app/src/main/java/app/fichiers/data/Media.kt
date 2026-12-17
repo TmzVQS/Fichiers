@@ -54,7 +54,7 @@ object Media {
     }
 
     /** Fichiers d'une sélection SQL, du plus récent au plus ancien. */
-    fun query(context: Context, where: String, args: Array<String>? = null, limit: Int = 5000, order: String = "date_modified DESC"): List<Entry> {
+    fun query(context: Context, where: String, args: Array<String>? = null, limit: Int = 50_000, order: String = "date_modified DESC"): List<Entry> {
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val out = ArrayList<Entry>()
         val sql = "($where) AND $NOT_TRASH AND format != 12289" // 12289 = dossier

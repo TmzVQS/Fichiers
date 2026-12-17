@@ -46,24 +46,23 @@ import androidx.compose.ui.unit.sp
 import app.fichiers.data.Entry
 import app.fichiers.data.Fs
 import app.fichiers.data.Kind
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
 import java.util.Locale
+
+// Préparés une fois (une liste en formate des centaines en défilant)
+private val HOUR = java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale.FRENCH)
+private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH)
+private val DAY_YEAR = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.FRENCH)
 
 /** « Aujourd'hui 14:02 », « Hier 09:15 », « 3 mars », « 3 mars 2024 ». */
 fun formatDate(ms: Long): String {
     if (ms <= 0) return ""
-    val now = Calendar.getInstance()
-    val c = Calendar.getInstance().apply { timeInMillis = ms }
-    val time = SimpleDateFormat("HH:mm", Locale.FRENCH).format(Date(ms))
-    val sameYear = now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
-    val dayDiff = if (sameYear) now.get(Calendar.DAY_OF_YEAR) - c.get(Calendar.DAY_OF_YEAR) else 999
+    val t = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+    val today = java.time.LocalDate.now()
     return when {
-        dayDiff == 0 -> "Aujourd'hui $time"
-        dayDiff == 1 -> "Hier $time"
-        sameYear -> SimpleDateFormat("d MMM", Locale.FRENCH).format(Date(ms))
-        else -> SimpleDateFormat("d MMM yyyy", Locale.FRENCH).format(Date(ms))
+        t.toLocalDate() == today -> "Aujourd'hui " + HOUR.format(t)
+        t.toLocalDate() == today.minusDays(1) -> "Hier " + HOUR.format(t)
+        t.year == today.year -> DAY.format(t)
+        else -> DAY_YEAR.format(t)
     }
 }
 
@@ -129,7 +128,7 @@ fun EntryRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            FileThumb(e.file, e.isDir, 44.dp)
+            FileThumb(e.file, e.isDir, 44.dp, date = e.modified)
             if (e.kind == Kind.VIDEO) Icon(Icons.Rounded.PlayCircle, null, tint = Color.White,
                 modifier = Modifier.align(Alignment.Center).size(18.dp))
             if (selected) Icon(Icons.Rounded.CheckCircle, "Sélectionné", tint = c.primary,
@@ -157,7 +156,7 @@ private fun GridCell(e: Entry, selected: Boolean, selecting: Boolean, onClick: (
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
-            if (e.isDir) KindBadge(Kind.FOLDER, 64.dp) else FileThumb(e.file, false, 96.dp, Modifier.fillMaxSize(), corner = 10.dp)
+            if (e.isDir) KindBadge(Kind.FOLDER, 64.dp) else FileThumb(e.file, false, 96.dp, Modifier.fillMaxSize(), corner = 10.dp, date = e.modified)
             if (e.kind == Kind.VIDEO) Icon(Icons.Rounded.PlayCircle, null, tint = Color.White, modifier = Modifier.size(28.dp))
             if (selected) Icon(Icons.Rounded.CheckCircle, "Sélectionné", tint = c.primary,
                 modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(c.surface, CircleShape))

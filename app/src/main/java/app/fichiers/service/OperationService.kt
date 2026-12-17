@@ -52,10 +52,23 @@ class OperationService : Service() {
                 // Tout se passe sur le fil principal : aucune nouvelle demande ne peut s'intercaler ici
                 if (idle >= 4) { watcher = null; stopSelf(lastStartId); break }
                 if (r != null) runCatching { nm?.notify(NOTIF_ID, build(r)) }
+                awake(r != null && !waiting)
             }
         }
         return START_NOT_STICKY
     }
+
+    /** Copie en cours, écran éteint : le téléphone ne s'endort pas au milieu (sauf en attendant une réponse). */
+    private val wake by lazy {
+        getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "fichiers:operation").apply { setReferenceCounted(false) }
+    }
+    private fun awake(on: Boolean) { if (on) wake.acquire(60_000) else if (wake.isHeld) wake.release() }
+
+    /** Une question (nom déjà pris, mot de passe) attend une réponse dans l'appli. */
+    private val waiting get() = Operations.conflict.value != null || Operations.password.value != null
+
+    /** Android limite ces services à 6 h par jour : on s'arrête proprement (la copie continue tant que l'appli vit). */
+    override fun onTimeout(startId: Int, fgsType: Int) { stopSelf() }
 
     private fun build(r: Running?): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -70,9 +83,11 @@ class OperationService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .addAction(0, "Annuler", cancel)
-        if (p != null && p.totalBytes > 0) {
+        if (waiting) {
+            b.setContentText("En attente de ta réponse : ouvre Fichiers")
+        } else if (p != null && p.measurable) {
             b.setProgress(1000, (p.fraction * 1000).toInt(), false)
-            b.setContentText("${Fs.formatSize(p.doneBytes)} sur ${Fs.formatSize(p.totalBytes)} · ${p.current}")
+            b.setContentText("${p.label} · ${p.current}")
         } else {
             b.setProgress(0, 0, true)
             b.setContentText(p?.current ?: "En cours…")
@@ -82,6 +97,7 @@ class OperationService : Service() {
     }
 
     override fun onDestroy() {
+        awake(false)
         scope.cancel()
         super.onDestroy()
     }

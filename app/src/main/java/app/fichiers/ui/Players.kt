@@ -75,6 +75,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.fichiers.Opener
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -91,7 +92,9 @@ fun MediaPlayerScreen(vm: MainViewModel, paths: List<String>, start: Int) {
     val lifecycle = LocalLifecycleOwner.current
     var index by remember { mutableIntStateOf(start.coerceIn(0, (paths.size - 1).coerceAtLeast(0))) }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        // Met en pause la musique d'une autre appli, et se met en pause si les écouteurs sont débranchés
+        ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true).build().apply {
             setMediaItems(paths.map { p ->
                 MediaItem.Builder().setUri(Uri.fromFile(File(p))).setMediaId(p)
                     .setMediaMetadata(MediaMetadata.Builder().setTitle(File(p).nameWithoutExtension).build()).build()
@@ -117,6 +120,8 @@ fun MediaPlayerScreen(vm: MainViewModel, paths: List<String>, start: Int) {
         AndroidView({
             PlayerView(it).apply {
                 this.player = player
+                // Vidéo : l'écran ne s'éteint pas pendant la lecture
+                if (!isAudio) player.addListener(object : Player.Listener { override fun onIsPlayingChanged(playing: Boolean) { keepScreenOn = playing } })
                 setShowNextButton(paths.size > 1); setShowPreviousButton(paths.size > 1)
                 // Musique : pochette du fichier et commandes toujours visibles ; vidéo : commandes qui s'effacent
                 artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_FIT
@@ -150,7 +155,9 @@ fun PdfScreen(vm: MainViewModel, path: String) {
             runCatching { PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) }
         }
     }
-    DisposableEffect(path) { onDispose { doc?.getOrNull()?.let { r -> runCatching { r.close() } } } }
+    val app = context.applicationContext as app.fichiers.FichiersApp
+    // Fermé une fois la page en cours dessinée (fermer au milieu échouait, et gardait le document en mémoire)
+    DisposableEffect(path) { onDispose { doc?.getOrNull()?.let { r -> app.scope.launch { lock.withLock { runCatching { r.close() } } } } } }
     val list = rememberLazyListState()
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }

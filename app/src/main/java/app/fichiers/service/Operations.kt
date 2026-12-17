@@ -20,9 +20,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -82,8 +81,9 @@ object Operations {
     private val _password = MutableStateFlow<PasswordPrompt?>(null)
     val password: StateFlow<PasswordPrompt?> = _password.asStateFlow()
 
-    private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 8)
-    val messages: SharedFlow<Message> = _messages
+    /** Gardés jusqu'à ce que l'appli soit visible : la fin (ou l'échec) d'une longue copie se lit au retour. */
+    private val _messages = Channel<Message>(8, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val messages: kotlinx.coroutines.flow.Flow<Message> = _messages.receiveAsFlow()
 
     /** Incrémenté après chaque tâche : les écrans relisent leur dossier. */
     private val _changes = MutableStateFlow(0L)
@@ -119,9 +119,9 @@ object Operations {
                 try {
                     execute(app, op)
                 } catch (e: CancellationException) {
-                    _messages.tryEmit(Message("${op.title} : annulé"))
+                    _messages.trySend(Message("${op.title} : annulé"))
                 } catch (e: Throwable) {
-                    _messages.tryEmit(Message("${op.title} : ${e.message ?: "erreur"}"))
+                    _messages.trySend(Message("${op.title} : ${Fs.explain(e)}"))
                 }
             }.also { currentJob = it }
         }
@@ -131,7 +131,13 @@ object Operations {
         _changes.value++
     }
 
+    private var progressAt = 0L
+
     private fun progress(op: Op, p: Progress) {
+        // Une dizaine de fois par seconde suffit (chaque bloc copié redessinait tout l'écran)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - progressAt < 100 && _running.value?.progress != null) return
+        progressAt = now
         _running.value = Running(op, p, synchronized(this) { pending - 1 })
     }
 
@@ -158,7 +164,7 @@ object Operations {
                 // Un favori déplacé suit son dossier
                 if (op.move) op.sources.forEach { app.store.replaceFavoritePath(it.path, File(op.dest, it.name).path) }
                 val done = r.created.count { it.parentFile?.canonicalPath == op.dest.canonicalPath }
-                _messages.tryEmit(Message(when {
+                _messages.trySend(Message(when {
                     r.errors.isNotEmpty() -> r.errors.first() + if (r.errors.size > 1) " (et ${r.errors.size - 1} autres erreurs)" else ""
                     done == 0 && r.skipped > 0 -> "Rien à faire : " + plural(r.skipped, "élément") + " ignoré" + if (r.skipped > 1) "s" else ""
                     else -> (if (op.move) "Déplacé" else "Copié") + " : " + plural(op.sources.size - r.skipped, "élément") +
@@ -171,7 +177,7 @@ object Operations {
                 val errors = mutableListOf<String>()
                 op.sources.forEachIndexed { i, f ->
                     if (cancelled()) throw CancellationException()
-                    progress(op, Progress(i.toLong(), total.toLong(), i, total, f.name))
+                    progress(op, Progress(0, 0, i, total, f.name))
                     try {
                         if (op.toTrash) {
                             val trash = Volumes.trashFor(app, f) ?: throw IOException("stockage inconnu")
@@ -183,31 +189,32 @@ object Operations {
                 }
                 scan(app, op.sources)
                 val ok = total - errors.size
-                if (errors.isNotEmpty()) _messages.tryEmit(Message(errors.first()))
-                else if (op.toTrash) _messages.tryEmit(Message(plural(ok, "élément") + " mis à la corbeille", "Annuler") {
+                if (errors.isNotEmpty()) _messages.trySend(Message(errors.first()))
+                else if (op.toTrash) _messages.trySend(Message(plural(ok, "élément") + " mis à la corbeille", "Annuler") {
                     start(app, Op.Restore(trashed.map { it.second }))
                 })
-                else _messages.tryEmit(Message(plural(ok, "élément") + " supprimé" + if (ok > 1) "s" else ""))
+                else _messages.trySend(Message(plural(ok, "élément") + " supprimé" + if (ok > 1) "s" else ""))
             }
             is Op.Restore -> {
                 val places = op.items.mapNotNull { item ->
                     runCatching { Volumes.trashOf(app, item).restore(item) }.onFailure {
-                        _messages.tryEmit(Message("${item.name} : ${it.message}"))
+                        _messages.trySend(Message("${item.name} : ${it.message}"))
                     }.getOrNull()
                 }
                 scan(app, places)
-                if (places.isNotEmpty()) _messages.tryEmit(Message("Restauré : " + plural(places.size, "élément")))
+                if (places.isNotEmpty()) _messages.trySend(Message("Restauré : " + plural(places.size, "élément")))
             }
             is Op.Purge -> {
                 op.items.forEachIndexed { i, item ->
                     if (cancelled()) throw CancellationException()
-                    progress(op, Progress(i.toLong(), op.items.size.toLong(), i, op.items.size, item.name))
+                    progress(op, Progress(0, 0, i, op.items.size, item.name))
                     Volumes.trashOf(app, item).delete(item)
                 }
-                _messages.tryEmit(Message(plural(op.items.size, "élément") + " supprimé" + (if (op.items.size > 1) "s" else "") + " définitivement"))
+                _messages.trySend(Message(plural(op.items.size, "élément") + " supprimé" + (if (op.items.size > 1) "s" else "") + " définitivement"))
             }
             is Op.Extract -> {
                 var password = op.password
+                val fresh = !op.dest.exists()
                 val total = runCatching { Archives.list(op.archive, password).sumOf { it.size.coerceAtLeast(0) } }.getOrDefault(0L)
                 var written = 0L
                 while (true) {
@@ -216,11 +223,14 @@ object Operations {
                         val created = Archives.extract(op.archive, op.dest, password, op.only,
                             onBytes = { written += it; progress(op, Progress(written, total, 0, 1, op.archive.name)) }, cancelled = cancelled)
                         scan(app, listOf(op.dest))
-                        _messages.tryEmit(Message("Extrait : " + plural(created.size, "fichier") + " dans « ${op.dest.name} »"))
+                        _messages.trySend(Message("Extrait : " + plural(created.size, "fichier") + " dans « ${op.dest.name} »"))
                         break
                     } catch (e: PasswordNeededException) {
-                        password = askPassword(op.archive, e.wrong) ?: throw CancellationException()
+                        password = try { askPassword(op.archive, e.wrong) } catch (c: CancellationException) { null }
+                        if (password == null) { if (fresh) Fs.deleteRecursive(op.dest); throw CancellationException() }
                     } catch (e: Fs.CancelledException) {
+                        // Annulé : pas de dossier à moitié rempli
+                        if (fresh) Fs.deleteRecursive(op.dest)
                         throw CancellationException()
                     }
                 }
@@ -234,7 +244,7 @@ object Operations {
                     throw CancellationException()
                 }
                 scan(app, listOf(op.zip))
-                _messages.tryEmit(Message("Archive créée : ${op.zip.name}"))
+                _messages.trySend(Message("Archive créée : ${op.zip.name}"))
             }
         }
     }
@@ -245,5 +255,5 @@ object Operations {
         runCatching { MediaScannerConnection.scanFile(context, files.map { it.path }.distinct().toTypedArray(), null, null) }
     }
 
-    fun post(message: Message) { _messages.tryEmit(message) }
+    fun post(message: Message) { _messages.trySend(message) }
 }

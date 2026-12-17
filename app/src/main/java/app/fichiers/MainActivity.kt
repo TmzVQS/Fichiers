@@ -131,7 +131,15 @@ class MainActivity : FragmentActivity() {
         if (hasAccess) vm.refreshAll()
     }
 
+    override fun onStart() {
+        super.onStart()
+        val app = application as FichiersApp
+        if (app.store.autoCheckUpdates.value) app.updater.checkIfDue()
+        vm.onVisible()
+    }
+
     override fun onStop() {
+        vm.onHidden()
         (application as FichiersApp).updater.onAppHidden()
         super.onStop()
     }
@@ -152,7 +160,6 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
     val tab by vm.tab.collectAsState()
     val selection by vm.selection.collectAsState()
     val clip by vm.clip.collectAsState()
-    val running by Operations.running.collectAsState()
     val conflict by Operations.conflict.collectAsState()
     val password by Operations.password.collectAsState()
     val lifecycle = LocalLifecycleOwner.current
@@ -193,7 +200,7 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                 Box(Modifier.weight(1f)) {
                     when (current) {
                         Screen.Home -> HomeScreen(vm, open, showDialog)
-                        is Screen.Folder -> FolderScreen(vm, current.path, open, showDialog, toVault)
+                        is Screen.Folder -> androidx.compose.runtime.key(current.path) { FolderScreen(vm, current.path, open, showDialog, toVault) }
                         is Screen.CategoryList -> CategoryScreen(vm, current.category, open, showDialog, toVault)
                         Screen.Search -> SearchScreen(vm, open, showDialog, toVault)
                         Screen.Clean -> CleanScreen(vm)
@@ -201,7 +208,7 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                         Screen.Trash -> TrashScreen(vm)
                         Screen.Vault -> VaultScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
-                        is Screen.TextEditor -> TextEditorScreen(vm, current.path)
+                        is Screen.TextEditor -> androidx.compose.runtime.key(current) { TextEditorScreen(vm, current.path) }
                         is Screen.ImageViewer -> ImageViewerScreen(vm, current.paths, current.index, showDialog)
                         is Screen.MediaPlayer -> androidx.compose.runtime.key(current) { MediaPlayerScreen(vm, current.paths, current.index) }
                         is Screen.Pdf -> androidx.compose.runtime.key(current) { PdfScreen(vm, current.path) }
@@ -230,29 +237,8 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                     NavigationBarItem(tab == Tab.VAULT, { vm.selectTab(Tab.VAULT) }, { Icon(Icons.Rounded.Shield, null) }, label = { Text("Coffre-fort") })
                 }
             }
-            // Opération en cours
-            running?.let { r ->
-                Surface(Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = if (isRoot) 92.dp else 76.dp).navigationBarsPadding(),
-                    shape = RoundedCornerShape(18.dp), tonalElevation = 8.dp, shadowElevation = 6.dp) {
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(r.op.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val p = r.progress
-                                Text(when {
-                                    p == null -> "Préparation…"
-                                    p.totalBytes > 0 -> "${Fs.formatSize(p.doneBytes)} sur ${Fs.formatSize(p.totalBytes)}" + (if (r.queued > 0) " · ${r.queued} en attente" else "")
-                                    else -> p.current
-                                }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(onClick = { Operations.cancel() }) { Icon(Icons.Rounded.Close, "Annuler") }
-                        }
-                        val p = r.progress
-                        if (p == null || p.totalBytes <= 0) LinearProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
-                        else LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().padding(end = 12.dp))
-                    }
-                }
-            }
+            // Opération en cours (à part : sa progression ne redessine pas tout l'écran)
+            RunningCard(Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = if (isRoot) 92.dp else 76.dp).navigationBarsPadding())
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (isRoot) 84.dp else 16.dp).navigationBarsPadding())
             if (vaultBusy) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x66000000)), contentAlignment = Alignment.Center) {
                 Column(Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -278,11 +264,13 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
             confirmButton = {
                 if (unlocked) TextButton(onClick = {
                     vaultAsk = null; vm.clearSelection(); vaultBusy = true
-                    scope.launch {
+                    // Va au bout même si on quitte l'écran
+                    app.scope.launch {
                         val n = runCatching { app.vault.addFiles(files) }.getOrDefault(0)
                         vaultBusy = false
-                        Operations.scan(context, files)
-                        Operations.post(Message("$n fichier${if (n > 1) "s" else ""} mis au coffre-fort"))
+                        Operations.scan(app, files)
+                        Operations.post(Message("$n fichier${if (n > 1) "s" else ""} mis au coffre-fort" +
+                            if (n < files.size) ". ${files.size - n} n'ont pas pu être chiffrés : ils sont toujours à leur place." else ""))
                         Operations.notifyChanged()
                     }
                 }) { Text("Mettre au coffre") }
@@ -290,6 +278,33 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
             },
             dismissButton = { TextButton(onClick = { vaultAsk = null }) { Text("Annuler") } },
         )
+    }
+}
+
+@Composable
+private fun RunningCard(modifier: Modifier) {
+    val running by Operations.running.collectAsState()
+    running?.let { r ->
+                Surface(modifier,
+                    shape = RoundedCornerShape(18.dp), tonalElevation = 8.dp, shadowElevation = 6.dp) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(r.op.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val p = r.progress
+                                Text(when {
+                                    p == null -> "Préparation…"
+                                    p.measurable -> p.label + (if (r.queued > 0) " · ${r.queued} en attente" else "")
+                                    else -> p.current
+                                }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { Operations.cancel() }) { Icon(Icons.Rounded.Close, "Annuler") }
+                        }
+                        val p = r.progress
+                        if (p == null || !p.measurable) LinearProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
+                        else LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().padding(end = 12.dp))
+                    }
+                }
     }
 }
 

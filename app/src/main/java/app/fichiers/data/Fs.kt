@@ -57,21 +57,31 @@ object Fs {
     fun list(dir: File, showHidden: Boolean): List<File> =
         (dir.listFiles() ?: emptyArray()).filter { (showHidden || !isHidden(it)) && it.name != TRASH_DIR }
 
-    fun sort(files: List<File>, sort: Sort, sizes: (File) -> Long = { it.length() }): List<File> {
-        val base: Comparator<File> = when (sort.by) {
+    fun sort(files: List<File>, sort: Sort, sizes: (File) -> Long = { it.length() }): List<File> =
+        sortEntries(files.map { Entry.of(it) }, sort, sizes).map { it.file }
+
+    /** Ce qui sert à trier, lu une seule fois par élément. */
+    private class Key(val e: Entry, val size: Long, val base: String, val ext: String)
+
+    /**
+     * Tri d'éléments déjà lus : le disque n'est plus consulté à chaque comparaison (très lent sur un gros dossier,
+     * et un fichier qui changeait pendant le tri, comme un téléchargement, pouvait faire planter l'appli).
+     */
+    fun sortEntries(entries: List<Entry>, sort: Sort, sizes: (File) -> Long = { 0 }): List<Entry> {
+        val keys = entries.map { e ->
+            val (base, ext) = splitName(e.name, e.isDir)
+            Key(e, if (e.isDir) (if (sort.by == SortBy.SIZE) sizes(e.file) else 0) else e.size, base, ext)
+        }
+        val base: Comparator<Key> = when (sort.by) {
             // Le nom d'abord, l'extension ensuite : « photo.jpg » avant « photo (1).jpg »
-            SortBy.NAME -> Comparator { a, b ->
-                val (ba, ea) = splitName(a.name, a.isDirectory)
-                val (bb, eb) = splitName(b.name, b.isDirectory)
-                naturalCompare(ba, bb).takeIf { it != 0 } ?: naturalCompare(ea, eb)
-            }
-            SortBy.DATE -> compareBy<File> { it.lastModified() }.thenComparator { a, b -> naturalCompare(a.name, b.name) }
-            SortBy.SIZE -> compareBy<File> { if (it.isDirectory) sizes(it) else it.length() }.thenComparator { a, b -> naturalCompare(a.name, b.name) }
-            SortBy.TYPE -> compareBy<File> { Kinds.extension(it.name) }.thenComparator { a, b -> naturalCompare(a.name, b.name) }
+            SortBy.NAME -> Comparator { a, b -> naturalCompare(a.base, b.base).takeIf { it != 0 } ?: naturalCompare(a.ext, b.ext) }
+            SortBy.DATE -> compareBy<Key> { it.e.modified }.thenComparator { a, b -> naturalCompare(a.e.name, b.e.name) }
+            SortBy.SIZE -> compareBy<Key> { it.size }.thenComparator { a, b -> naturalCompare(a.e.name, b.e.name) }
+            SortBy.TYPE -> compareBy<Key> { Kinds.extension(it.e.name) }.thenComparator { a, b -> naturalCompare(a.e.name, b.e.name) }
         }
         val ordered = if (sort.descending) base.reversed() else base
-        val cmp = if (sort.foldersFirst) compareBy<File> { !it.isDirectory }.then(ordered) else ordered
-        return files.sortedWith(cmp)
+        val cmp = if (sort.foldersFirst) compareBy<Key> { !it.e.isDir }.then(ordered) else ordered
+        return keys.sortedWith(cmp).map { it.e }
     }
 
     /** Sépare « photo.tar.gz » en (« photo », « .tar.gz ») ; les dossiers n'ont pas d'extension. */
@@ -182,6 +192,18 @@ object Fs {
         } catch (t: Throwable) {
             dst.delete()
             throw t
+        }
+    }
+
+    /** Message clair pour les erreurs d'écriture courantes. */
+    fun explain(t: Throwable): String {
+        val m = t.message.orEmpty()
+        return when {
+            "ENOSPC" in m -> "plus assez de place sur ce stockage"
+            "EFBIG" in m -> "fichier trop gros pour ce stockage (4 Go au plus)"
+            "EROFS" in m -> "ce stockage est en lecture seule"
+            "EACCES" in m || "EPERM" in m -> "Android refuse l'accès à cet emplacement"
+            else -> m.ifBlank { "erreur" }
         }
     }
 

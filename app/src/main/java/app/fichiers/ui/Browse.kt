@@ -176,7 +176,7 @@ fun HomeScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDial
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(rec, key = { it.path }) { e ->
                     Column(Modifier.width(96.dp).clip(RoundedCornerShape(14.dp)).clickable { onOpen(e, rec) }) {
-                        FileThumb(e.file, false, 96.dp, corner = 14.dp)
+                        FileThumb(e.file, false, 96.dp, corner = 14.dp, date = e.modified)
                         Text(e.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = c.onSurface, modifier = Modifier.padding(top = 4.dp))
                         Text(formatDate(e.modified), fontSize = 11.sp, maxLines = 1, color = c.onSurfaceVariant)
                     }
@@ -213,7 +213,7 @@ fun FolderScreen(vm: MainViewModel, path: String, onOpen: (Entry, List<Entry>) -
     val hidden by vm.store.showHidden.collectAsState()
     val favorites by vm.store.favorites.collectAsState()
     val state = folders[path]
-    val entries = state?.entries.orEmpty().filter(vm::accepts)
+    val entries = remember(state) { state?.entries.orEmpty().filter(vm::accepts) }
     val saved = vm.scrollMemory[path]
     val listState = rememberLazyListState(saved?.first ?: 0, saved?.second ?: 0)
     val gridState = rememberLazyGridState(saved?.first ?: 0, saved?.second ?: 0)
@@ -262,6 +262,21 @@ fun FolderScreen(vm: MainViewModel, path: String, onOpen: (Entry, List<Entry>) -
     }
 }
 
+/** Position d'une liste, retrouvée au retour (après avoir ouvert une photo, par exemple). */
+@Composable
+internal fun rememberScroll(vm: MainViewModel, key: String, loaded: Boolean): Pair<androidx.compose.foundation.lazy.LazyListState, androidx.compose.foundation.lazy.grid.LazyGridState> {
+    val saved = vm.scrollMemory[key]
+    val list = androidx.compose.runtime.key(key) { rememberLazyListState(saved?.first ?: 0, saved?.second ?: 0) }
+    val grid = androidx.compose.runtime.key(key) { rememberLazyGridState(saved?.first ?: 0, saved?.second ?: 0) }
+    DisposableEffect(key, loaded) {
+        onDispose {
+            if (loaded) vm.scrollMemory[key] = if (grid.layoutInfo.totalItemsCount > 0) grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+                else list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        }
+    }
+    return list to grid
+}
+
 /** Chemin du dossier, chaque étape cliquable. */
 @Composable
 private fun Breadcrumbs(vm: MainViewModel, dir: File) {
@@ -298,11 +313,13 @@ fun CategoryScreen(vm: MainViewModel, category: Category, onOpen: (Entry, List<E
     val gridPref by vm.store.grid.collectAsState()
     LaunchedEffect(category) { vm.loadCategory(category) }
     val entries = all[category]
-    var folder by remember(category) { mutableStateOf<String?>(null) }
+    var folder by remember(category) { mutableStateOf(vm.categoryFolder[category]) }
     val folders = remember(entries) {
         entries.orEmpty().groupingBy { it.file.parentFile?.name ?: "" }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
     }
-    val shown = entries.orEmpty().filter(vm::accepts).let { list -> if (folder == null) list else list.filter { it.file.parentFile?.name == folder } }
+    val shown = remember(entries, folder) { entries.orEmpty().filter(vm::accepts).let { list -> if (folder == null) list else list.filter { it.file.parentFile?.name == folder } } }
+    // Retour d'une photo : on retrouve l'endroit (et le dossier filtré) où l'on était
+    val (listState, gridState) = rememberScroll(vm, "catégorie:$category", entries != null)
     val grid = gridPref || category == Category.IMAGES || category == Category.VIDEOS
     Column(Modifier.fillMaxSize()) {
         if (selection.isNotEmpty()) SelectionBar(vm, shown, showDialog, onVault)
@@ -313,11 +330,11 @@ fun CategoryScreen(vm: MainViewModel, category: Category, onOpen: (Entry, List<E
         )
         if (entries == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return@Column }
         if (folders.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(folder == null, { folder = null }, { Text("Tout") })
-            folders.forEach { name -> FilterChip(folder == name, { folder = if (folder == name) null else name }, { Text(name.ifBlank { "Racine" }) }) }
+            FilterChip(folder == null, { folder = null; vm.categoryFolder.remove(category) }, { Text("Tout") })
+            folders.forEach { name -> FilterChip(folder == name, { folder = if (folder == name) null else name; if (folder == null) vm.categoryFolder.remove(category) else vm.categoryFolder[category] = name }, { Text(name.ifBlank { "Racine" }) }) }
         }
         EntryList(shown, details, selection, grid, onClick = { onOpen(it, shown) }, onLongClick = { vm.toggleSelect(it.path) },
-            listState = rememberLazyListState(), gridState = rememberLazyGridState(), showPath = true,
+            listState = listState, gridState = gridState, showPath = true,
             header = if (shown.isEmpty()) ({ EmptyState(kindIcon(category.kind), "Rien ici pour l'instant") }) else null)
     }
 }
@@ -331,7 +348,8 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
     val details by vm.details.collectAsState()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
-    val results = s.results.orEmpty().filter(vm::accepts)
+    val results = remember(s.results) { s.results.orEmpty().filter(vm::accepts) }
+    val (listState, gridState) = rememberScroll(vm, "recherche:${s.query}:${s.kind}", s.results != null)
     Column(Modifier.fillMaxSize()) {
         if (selection.isNotEmpty()) SelectionBar(vm, results, showDialog, onVault)
         else Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -353,7 +371,7 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
             s.results == null -> EmptyState(Icons.Rounded.Search, "Recherche dans tout le téléphone", "Tape au moins 2 lettres du nom.")
             results.isEmpty() && !s.searching -> EmptyState(Icons.Rounded.SearchOff, "Aucun résultat", "Essaie un autre mot, ou un autre filtre.")
             else -> EntryList(results, details, selection, false, onClick = { onOpen(it, results) }, onLongClick = { vm.toggleSelect(it.path) },
-                listState = rememberLazyListState(), gridState = rememberLazyGridState(), showPath = true)
+                listState = listState, gridState = gridState, showPath = true)
         }
     }
 }

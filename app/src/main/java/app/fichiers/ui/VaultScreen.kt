@@ -122,6 +122,13 @@ private fun askBiometric(activity: FragmentActivity, title: String, cipher: Ciph
 fun VaultScreen(vm: MainViewModel) {
     val app = LocalContext.current.applicationContext as FichiersApp
     val state by app.vault.state.collectAsState()
+    // Contenu privé : ni capture d'écran, ni aperçu dans les applis récentes
+    val window = (LocalContext.current as? android.app.Activity)?.window
+    val open = state is Vault.State.Unlocked
+    androidx.compose.runtime.DisposableEffect(open) {
+        if (open) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     when (val s = state) {
         Vault.State.NotSetUp -> VaultIntro(app.vault)
         Vault.State.Locked -> VaultLocked(app.vault)
@@ -295,10 +302,11 @@ private fun VaultContent(vm: MainViewModel, vault: Vault, items: List<VaultItem>
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         vault.holdOpen = false
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        // Va au bout même si on quitte l'appli
+        (context.applicationContext as FichiersApp).scope.launch {
             vault.lastKeptOriginal = false
             busy = "Chiffrement…"
-            val ok = uris.count { vault.addUri(it) }
+            val ok = runCatching { vault.addUris(uris) }.getOrDefault(0)
             busy = null
             Operations.post(Message("$ok fichier${if (ok > 1) "s" else ""} mis au coffre" + if (vault.lastKeptOriginal) " (certains originaux n'ont pas pu être supprimés : fais-le toi-même)" else ""))
             Operations.notifyChanged()
@@ -325,7 +333,7 @@ private fun VaultContent(vm: MainViewModel, vault: Vault, items: List<VaultItem>
                         }
                     }) { Icon(Icons.Rounded.Share, "Partager") }
                     IconButton(onClick = {
-                        scope.launch {
+                        (context.applicationContext as FichiersApp).scope.launch {
                             busy = "Sortie du coffre…"
                             val out = runCatching { vault.export(chosen, File(Volumes.internalRoot, "Download/Coffre-fort")) }
                             busy = null

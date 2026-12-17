@@ -258,6 +258,7 @@ fun SortDialog(sort: Sort, onDismiss: () -> Unit, onChange: (Sort) -> Unit) {
 @Composable
 fun ApkDialog(apk: File, onDismiss: () -> Unit, onInstall: () -> Unit) {
     val context = LocalContext.current
+    var loading by remember(apk) { mutableStateOf(true) }
     val info by produceState<Triple<String, String, String?>?>(null, apk) {
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
@@ -267,6 +268,7 @@ fun ApkDialog(apk: File, onDismiss: () -> Unit, onInstall: () -> Unit) {
             val installed = runCatching { pm.getPackageInfo(p.packageName, 0).versionName }.getOrNull()
             Triple(label, p.versionName ?: "?", installed)
         }
+        loading = false
     }
     val icon by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, apk) {
         value = withContext(Dispatchers.IO) {
@@ -284,6 +286,7 @@ fun ApkDialog(apk: File, onDismiss: () -> Unit, onInstall: () -> Unit) {
         text = {
             val i = info
             Text(when {
+                i == null && loading -> "Lecture…"
                 i == null -> "Ce fichier n'est pas une application valide, ou il est endommagé."
                 i.third == null -> "Version ${i.second}. Elle n'est pas installée."
                 else -> "Version ${i.second}. Installée : ${i.third}."
@@ -306,7 +309,11 @@ fun BatchRenameDialog(files: List<File>, onDismiss: () -> Unit, onConfirm: (Rena
         2 -> RenameRule.Affix(a, b)
         else -> RenameRule.Case(upper = b != "min")
     }
-    val preview = remember(rule, files) { BatchRename.preview(files, rule) }
+    // Calculé à part : taper reste fluide même avec des milliers de fichiers
+    val computed by produceState<Pair<RenameRule, List<Triple<File, String, String?>>>?>(null, rule, files) {
+        value = withContext(Dispatchers.IO) { rule to BatchRename.preview(files, rule) }
+    }
+    val preview = computed?.second.orEmpty()
     val focus = remember { FocusRequester() }
     LaunchedEffect(mode) { if (mode < 3) runCatching { focus.requestFocus() } }
     val problem = preview.firstOrNull { it.third != null }?.third
@@ -345,7 +352,7 @@ fun BatchRenameDialog(files: List<File>, onDismiss: () -> Unit, onConfirm: (Rena
                 if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(rule) }, enabled = problem == null && preview.any { it.first.name != it.second }) { Text("Renommer") } },
+        confirmButton = { TextButton(onClick = { onConfirm(rule) }, enabled = computed?.first == rule && problem == null && preview.any { it.first.name != it.second }) { Text("Renommer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
 }

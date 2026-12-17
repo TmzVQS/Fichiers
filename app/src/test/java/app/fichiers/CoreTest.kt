@@ -405,6 +405,37 @@ class CoreTest {
         assertEquals("Mot de passe incorrect", PasswordNeededException(true).message)
     }
 
+    /** « X/X » (fichier X dans un dossier X) remonté d'un cran avec « Remplacer » : le dossier contient le fichier, rien n'est effacé. */
+    @Test fun replacingTheFolderThatContainsTheFileIsRefused() = runBlocking {
+        val f = file("photo/photo", "précieux"); file("photo/autre.txt", "aussi")
+        val r = transfer(ConflictChoice.REPLACE).run(listOf(f), root, move = true)
+        assertEquals(1, r.errors.size)
+        assertEquals("précieux", f.readText())
+        assertEquals("aussi", File(root, "photo/autre.txt").readText())
+    }
+
+    @Test fun replacingAFolderByAFileLeavesNothingBehind() = runBlocking {
+        val f = file("a/nom", "nouveau"); file("b/nom/vieux.txt", "vieux")
+        val r = transfer(ConflictChoice.REPLACE).run(listOf(f), File(root, "b"), move = true)
+        assertTrue(r.errors.isEmpty())
+        assertEquals("nouveau", File(root, "b/nom").readText())
+        assertEquals(listOf("nom"), File(root, "b").list()!!.toList())
+    }
+
+    @Test fun emptyFolderIsCheckedAgain() {
+        val d = dir("vide"); dir("vide/sous")
+        assertTrue(app.fichiers.data.EmptyFolders.isEmpty(d))
+        file("vide/sous/arrivé.txt", "x")
+        assertTrue(!app.fichiers.data.EmptyFolders.isEmpty(d))
+    }
+
+    @Test fun duplicatesSeeAFileThatChanged() {
+        val a = file("a.bin", "x".repeat(50_000)); val b = file("b.bin", "x".repeat(50_000))
+        assertEquals(1, Duplicates.find(listOf(a, b)).size)
+        b.writeText("y".repeat(50_000)); b.setLastModified(a.lastModified() + 5_000)
+        assertEquals(0, Duplicates.find(listOf(a, b)).size)
+    }
+
     @org.junit.Test fun changelogSinceInstalled() {
         val json = org.json.JSONArray("""[
             {"tag_name":"v2.0.7","body":"- Moins de place"},

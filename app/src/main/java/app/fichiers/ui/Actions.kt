@@ -87,7 +87,10 @@ fun openEntry(vm: MainViewModel, context: android.content.Context, e: Entry, sib
 fun SelectionBar(vm: MainViewModel, entries: List<Entry>, showDialog: (DialogState) -> Unit, onVault: (List<File>) -> Unit) {
     val context = LocalContext.current
     val selection by vm.selection.collectAsState()
-    val files = selection.map { File(it) }
+    val files = remember(selection) { selection.map { File(it) } }
+    // Connu de la liste affichée : pas une lecture du disque par fichier à chaque affichage
+    val folders = remember(entries) { entries.filter { it.isDir }.mapTo(HashSet()) { it.path } }
+    val noFolder = remember(selection, folders) { selection.none { it in folders } }
     val single = files.singleOrNull()
     val favorites by vm.store.favorites.collectAsState()
     var menu by remember { mutableStateOf(false) }
@@ -106,7 +109,7 @@ fun SelectionBar(vm: MainViewModel, entries: List<Entry>, showDialog: (DialogSta
         navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Annuler la sélection") } },
         title = { Text("${selection.size}") },
         actions = {
-            if (files.none { it.isDirectory }) IconButton(onClick = { Opener.share(context, files) }) { Icon(Icons.Rounded.Share, "Partager") }
+            if (noFolder) IconButton(onClick = { Opener.share(context, files) }) { Icon(Icons.Rounded.Share, "Partager") }
             IconButton(onClick = { vm.copy(cut = false); Toast.makeText(context, "Va dans le dossier voulu, puis « Coller »", Toast.LENGTH_SHORT).show() }) {
                 Icon(Icons.Rounded.ContentCopy, "Copier")
             }
@@ -136,7 +139,7 @@ fun SelectionBar(vm: MainViewModel, entries: List<Entry>, showDialog: (DialogSta
                         if (!Opener.pinFolder(context, single)) Toast.makeText(context, "Ton écran d'accueil ne le permet pas", Toast.LENGTH_SHORT).show()
                         vm.clearSelection()
                     }()
-                    if (files.none { it.isDirectory }) item("Mettre au coffre-fort") { onVault(files) }()
+                    if (noFolder) item("Mettre au coffre-fort") { onVault(files) }()
                     item("Supprimer définitivement") { showDialog(DialogState.Delete(files, permanently = true)) }()
                     item("Propriétés") { showDialog(DialogState.Properties(files)) }()
                 }
@@ -160,7 +163,7 @@ fun DialogHost(vm: MainViewModel, dialog: DialogState?, dismiss: () -> Unit) {
             val target = File(d.file.parentFile, n)
             val ok = if (n.equals(d.file.name, ignoreCase = true)) {
                 val tmp = File(d.file.parentFile, ".renommage-${System.nanoTime()}")
-                d.file.renameTo(tmp) && tmp.renameTo(target)
+                d.file.renameTo(tmp) && (tmp.renameTo(target) || run { tmp.renameTo(d.file); false })
             } else d.file.renameTo(target)
             if (ok) {
                 vm.store.replaceFavoritePath(d.file.path, target.path)
@@ -201,15 +204,17 @@ fun DialogHost(vm: MainViewModel, dialog: DialogState?, dismiss: () -> Unit) {
             if (!Opener.install(context, d.file)) Operations.post(Message("L'installateur d'Android n'a pas pu s'ouvrir"))
         }
         is DialogState.BatchRename -> BatchRenameDialog(d.files, dismiss) { rule ->
-            dismiss()
-            try {
-                val renamed = BatchRename.apply(d.files, rule)
-                Operations.scan(context, d.files + renamed)
-                Operations.post(Message("${renamed.size} éléments renommés"))
-            } catch (e: IOException) {
-                Operations.post(Message(e.message ?: "Renommage impossible"))
+            dismiss(); vm.clearSelection()
+            vm.background {
+                try {
+                    val renamed = BatchRename.apply(d.files, rule)
+                    Operations.scan(context, d.files + renamed)
+                    Operations.post(Message("${renamed.size} éléments renommés"))
+                } catch (e: IOException) {
+                    Operations.post(Message(e.message ?: "Renommage impossible"))
+                }
+                Operations.notifyChanged()
             }
-            vm.clearSelection(); Operations.notifyChanged()
         }
         is DialogState.Compress -> {
             val suggested = (if (d.files.size == 1) Fs.splitName(d.files.first().name, d.files.first().isDirectory).first else "Archive") + ".zip"

@@ -17,6 +17,7 @@ import app.fichiers.data.Fs
 import app.fichiers.data.Kind
 import app.fichiers.data.Kinds
 import app.fichiers.data.Media
+import app.fichiers.data.SortBy
 import app.fichiers.data.TrashItem
 import app.fichiers.data.Volume
 import app.fichiers.data.Volumes
@@ -25,6 +26,7 @@ import app.fichiers.service.Operations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -121,7 +123,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Retour : vrai si quelque chose a été fait (sinon l'appli se ferme). */
     fun back(): Boolean {
         if (_selection.value.isNotEmpty()) { clearSelection(); return true }
-        if (stack.size > 1) { stack.removeAt(stack.lastIndex); return true }
+        if (stack.size > 1) { (stack.removeAt(stack.lastIndex) as? Screen.TextEditor)?.let { drafts.remove(it.path) }; return true }
         if (_tab.value != Tab.BROWSE) { selectTab(Tab.BROWSE); return true }
         return false
     }
@@ -177,18 +179,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "Android protège ce dossier : aucune appli de fichiers ne peut l'ouvrir." else "Impossible de lire ce dossier.")
                     else -> {
                         val files = Fs.list(dir, store.showHidden.value)
-                        val sorted = Fs.sort(files, store.sort.value) { f -> folderSizeCache[f.path] ?: 0 }
-                        FolderState(path, sorted.map { Entry.of(it) })
+                        FolderState(path, Fs.sortEntries(files.map { Entry.of(it) }, store.sort.value) { f -> folderSizeCache[f.path] ?: 0 })
                     }
                 }
             }
             _folders.value = _folders.value + (path to state)
             watch(path)
-            state.entries?.let { computeDetails(it) }
+            state.entries?.let { list ->
+                computeDetails(list)
+                // Tri par taille : celle des dossiers n'est connue que maintenant
+                if (store.folderSizes.value && store.sort.value.by == SortBy.SIZE) withContext(Dispatchers.Default) {
+                    val again = Fs.sortEntries(list, store.sort.value) { f -> folderSizeCache[f.path] ?: 0 }
+                    if (again != list) _folders.value = _folders.value + (path to FolderState(path, again))
+                }
+            }
         }
     }
 
-    private val folderSizeCache = HashMap<String, Long>()
+    private val folderSizeCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private suspend fun computeDetails(entries: List<Entry>) = withContext(Dispatchers.IO) {
         val sizes = store.folderSizes.value
@@ -221,6 +229,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }.also { it.startWatching() }
     }
+
+    /** Appli masquée : plus de suivi du dossier, et l'analyse du stockage (lourde) attend le retour. */
+    fun onHidden() {
+        stopWatching()
+        if (cleanJob?.isActive == true) { cleanJob?.cancel(); cleanPaused = true }
+    }
+
+    fun onVisible() { if (cleanPaused) { cleanPaused = false; analyze(force = true) } }
+    private var cleanPaused = false
+
+    /** Travail qui ne doit ni bloquer l'écran, ni s'arrêter avec lui. */
+    fun background(block: () -> Unit) { app.scope.launch(Dispatchers.IO) { block() } }
+
+    /** Texte ouvert dans l'éditeur. */
+    class Draft {
+        val original = androidx.compose.runtime.mutableStateOf<String?>(null)
+        val text = androidx.compose.runtime.mutableStateOf("")
+        val readOnly = androidx.compose.runtime.mutableStateOf<String?>(null)
+        val charset = androidx.compose.runtime.mutableStateOf(Charsets.UTF_8)
+    }
+    val drafts = HashMap<String, Draft>()
+
+    /** Ce qui est coché dans chaque suggestion de nettoyage. */
+    val cleanChecked = HashMap<CleanKind, Pair<CleanResult, Set<String>>>()
 
     fun stopWatching() { observer?.stopWatching(); observer = null; observedPath = null }
 
@@ -280,10 +312,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _trashSize = MutableStateFlow<Pair<Int, Long>?>(null)
     val trashSize: StateFlow<Pair<Int, Long>?> = _trashSize.asStateFlow()
 
+    private var homeJob: Job? = null
+
     fun loadHome() {
-        viewModelScope.launch(Dispatchers.IO) {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(50) // demandé deux fois à l'ouverture : une seule lecture
             _volumes.value = Volumes.list(app)
             _recent.value = Media.recent(app, 20)
+            ensureActive()
             val items = Volumes.trashItems(app)
             _trashSize.value = items.size to items.sumOf { it.size }
             _categoryStats.value = Category.entries.associateWith { Media.stats(app, it) }
@@ -295,8 +332,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _category = MutableStateFlow<Map<Category, List<Entry>>>(emptyMap())
     val categories: StateFlow<Map<Category, List<Entry>>> = _category.asStateFlow()
 
+    private var categoryJob: Job? = null
+    /** Dossier choisi dans chaque catégorie (retrouvé au retour). */
+    val categoryFolder = HashMap<Category, String>()
+
     fun loadCategory(c: Category) {
-        viewModelScope.launch(Dispatchers.IO) { _category.value = _category.value + (c to Media.category(app, c)) }
+        categoryJob?.cancel()
+        categoryJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(30)
+            val list = Media.category(app, c)
+            ensureActive()
+            _category.value = _category.value + (c to list)
+        }
     }
 
     // ---------------------------------------------------------------- Recherche
@@ -384,7 +431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val now = System.currentTimeMillis()
             val day = 24 * 3600 * 1000L
-            fun put(k: CleanKind, r: CleanResult) { _clean.value = _clean.value + (k to r) }
+            fun put(k: CleanKind, r: CleanResult) { ensureActive(); _clean.value = _clean.value + (k to r) }
 
             val large = Media.large(app, 50_000_000)
             put(CleanKind.LARGE, CleanResult(large, emptySet()))
@@ -408,10 +455,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             put(CleanKind.EMPTY, CleanResult(empty, empty.map { it.path }.toSet()))
 
             // Doublons : le plus long, en dernier
+            ensureActive()
             _cleanProgress.value = 0f
             val candidates = Media.allFiles(app, 100_000).filter { it.file.exists() }
             val groups = Duplicates.find(candidates.map { it.file }, minSize = 100_000,
-                onProgress = { d, t -> _cleanProgress.value = if (t == 0) 1f else d.toFloat() / t }, cancelled = { !isActive })
+                onProgress = { d, t -> if (isActive) _cleanProgress.value = if (t == 0) 1f else d.toFloat() / t }, cancelled = { !isActive })
             val dupEntries = groups.map { g -> g.map { Entry.of(it) } }
             // On garde un exemplaire par groupe : de préférence dans DCIM, sinon le plus ancien
             val suggested = dupEntries.flatMap { g ->
@@ -422,7 +470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _cleanProgress.value = null
 
             // Dossiers les plus lourds (premier et deuxième niveau)
-            _heavy.value = heavyFolders(Volumes.internalRoot)
+            _heavy.value = heavyFolders(Volumes.internalRoot).also { ensureActive() }
         }
     }
 
@@ -469,7 +517,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             merge(Operations.changes.drop(1), store.showHidden.drop(1), store.sort.drop(1), store.folderSizes.drop(1)).collect {
                 refreshAll()
-                if (_clean.value.isNotEmpty()) { cleanAt = 0 }
+                // Résultats de recherche : ce qu'on vient de supprimer ou renommer n'y reste pas
+                if (Screen.Search in stack && _search.value.results != null) setSearch(_search.value.query)
+                if (_clean.value.isNotEmpty()) { cleanAt = 0; if (current == Screen.Clean) analyze(force = true) }
             }
         }
     }

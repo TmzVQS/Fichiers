@@ -190,9 +190,16 @@ fun CleanListScreen(vm: MainViewModel, kind: CleanKind, onOpen: (Entry, List<Ent
     val context = LocalContext.current
     val results by vm.clean.collectAsState()
     val r = results[kind] ?: return
-    var checked by remember(r) { mutableStateOf(r.suggested) }
+    // Gardé par l'appli : ouvrir un aperçu puis revenir ne recoche pas ce qu'on avait décoché
+    var checked by remember(r) { mutableStateOf(vm.cleanChecked[kind]?.takeIf { it.first === r }?.second ?: r.suggested) }
+    LaunchedEffect(checked) { vm.cleanChecked[kind] = r to checked }
+    // « Tout » : pour les doublons, jamais toutes les copies d'un même fichier
+    val everything = remember(r) { if (kind == CleanKind.DUPLICATES) r.suggested else r.entries.map { it.path }.toSet() }
+    val (list, _) = rememberScroll(vm, "nettoyage:$kind", true)
     var confirm by remember { mutableStateOf(false) }
-    val bytes = r.entries.filter { it.path in checked }.sumOf { it.size }
+    val bytes = remember(r, checked) { r.entries.filter { it.path in checked }.sumOf { it.size } }
+    /** Doublons dont plus aucun exemplaire ne resterait. */
+    val lost = remember(r, checked) { r.groups.count { g -> g.all { it.path in checked } } }
     val trashOn by vm.store.useTrash.collectAsState()
     val useTrash = kind != CleanKind.EMPTY && trashOn
     Column(Modifier.fillMaxSize()) {
@@ -200,12 +207,12 @@ fun CleanListScreen(vm: MainViewModel, kind: CleanKind, onOpen: (Entry, List<Ent
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") } },
             title = { Text(kind.title) },
             actions = {
-                TextButton(onClick = { checked = if (checked.size == r.entries.size) emptySet() else r.entries.map { it.path }.toSet() }) {
-                    Text(if (checked.size == r.entries.size) "Aucun" else "Tout")
+                TextButton(onClick = { checked = if (checked.containsAll(everything)) emptySet() else everything }) {
+                    Text(if (checked.containsAll(everything)) "Aucun" else "Tout")
                 }
             },
         )
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(bottom = 16.dp)) {
             if (kind == CleanKind.DUPLICATES) {
                 item { Text("Un exemplaire de chaque groupe est gardé (de préférence celui de l'appareil photo, sinon le plus ancien).", fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
                 r.groups.forEachIndexed { gi, g ->
@@ -228,12 +235,14 @@ fun CleanListScreen(vm: MainViewModel, kind: CleanKind, onOpen: (Entry, List<Ent
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text(if (useTrash) "Mettre à la corbeille ?" else "Supprimer ?") },
-        text = { Text(if (useTrash) "${checked.size} élément(s), ${Fs.formatSize(bytes)}. Récupérable pendant 30 jours dans la corbeille ; vide-la pour libérer la place tout de suite."
-            else "${checked.size} élément(s) seront supprimés.") },
+        text = { Text((if (useTrash) "${checked.size} élément(s), ${Fs.formatSize(bytes)}. Récupérable pendant 30 jours dans la corbeille ; vide-la pour libérer la place tout de suite."
+            else "${checked.size} élément(s) seront supprimés.")
+            + if (lost > 0) "\n\nAttention : tu as coché toutes les copies de $lost fichier(s). Il n'en restera aucune." else "") },
         confirmButton = { TextButton(onClick = {
             confirm = false
-            Operations.start(context, Op.Delete(checked.map { File(it) }, toTrash = useTrash))
-            vm.analyze(force = true)
+            // Seulement ce qui existe toujours ; un dossier qui n'est plus vide est gardé. L'analyse est refaite ensuite.
+            val files = checked.map { File(it) }.filter { it.exists() && (kind != CleanKind.EMPTY || app.fichiers.data.EmptyFolders.isEmpty(it)) }
+            if (files.isNotEmpty()) Operations.start(context, Op.Delete(files, toTrash = useTrash)) else vm.analyze(force = true)
             vm.back()
         }) { Text("Confirmer", color = c.error) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Annuler") } },
@@ -244,7 +253,7 @@ fun CleanListScreen(vm: MainViewModel, kind: CleanKind, onOpen: (Entry, List<Ent
 private fun CheckRow(e: Entry, checked: Boolean, showSize: Boolean, onOpen: () -> Unit, onCheck: (Boolean) -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FileThumb(e.file, e.isDir, 44.dp)
+        FileThumb(e.file, e.isDir, 44.dp, date = e.modified)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(e.name, fontSize = 15.sp, color = c.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -266,6 +275,8 @@ fun TrashScreen(vm: MainViewModel) {
     LaunchedEffect(Unit) { vm.loadTrash() }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirmEmpty by remember { mutableStateOf(false) }
+    var confirmPurge by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(selected.isNotEmpty()) { selected = emptySet() }
     val list = items.orEmpty()
     val chosen = list.filter { it.id in selected }
     Column(Modifier.fillMaxSize()) {
@@ -275,7 +286,7 @@ fun TrashScreen(vm: MainViewModel) {
             actions = {
                 if (selected.isNotEmpty()) {
                     IconButton(onClick = { Operations.start(context, Op.Restore(chosen)); selected = emptySet() }) { Icon(Icons.Rounded.Restore, "Restaurer") }
-                    IconButton(onClick = { Operations.start(context, Op.Purge(chosen)); selected = emptySet() }) { Icon(Icons.Rounded.DeleteForever, "Supprimer définitivement") }
+                    IconButton(onClick = { confirmPurge = true }) { Icon(Icons.Rounded.DeleteForever, "Supprimer définitivement") }
                 } else if (list.isNotEmpty()) TextButton(onClick = { confirmEmpty = true }) { Text("Vider") }
             },
         )
@@ -288,6 +299,13 @@ fun TrashScreen(vm: MainViewModel) {
             }
         }
     }
+    if (confirmPurge) AlertDialog(
+        onDismissRequest = { confirmPurge = false },
+        title = { Text("Supprimer pour de bon ?") },
+        text = { Text("${chosen.size} élément(s), ${Fs.formatSize(chosen.sumOf { it.size })}. Ce n'est pas réversible.") },
+        confirmButton = { TextButton(onClick = { confirmPurge = false; Operations.start(context, Op.Purge(chosen)); selected = emptySet() }) { Text("Supprimer", color = c.error) } },
+        dismissButton = { TextButton(onClick = { confirmPurge = false }) { Text("Annuler") } },
+    )
     if (confirmEmpty) AlertDialog(
         onDismissRequest = { confirmEmpty = false },
         title = { Text("Vider la corbeille ?") },

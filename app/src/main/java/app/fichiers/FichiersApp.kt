@@ -30,7 +30,7 @@ class FichiersApp : Application(), SingletonImageLoader.Factory {
 
     /** Vignettes : images et images de vidéos. */
     override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context).components { add(VideoFrameDecoder.Factory()) }.build()
+        ImageLoader.Builder(context).components { add(app.fichiers.ui.IndexThumb.Factory()); add(VideoFrameDecoder.Factory()) }.build()
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +48,6 @@ class FichiersApp : Application(), SingletonImageLoader.Factory {
             NotificationChannel(CHANNEL_OPERATIONS, getString(R.string.channel_operations), NotificationManager.IMPORTANCE_LOW))
         // Corbeille : ce qui y est depuis plus de 30 jours part pour de bon
         scope.launch { runCatching { Volumes.purgeTrash(this@FichiersApp) } }
-        scope.launch { if (store.autoCheckUpdates.value) updater.check() }
     }
 
     companion object {

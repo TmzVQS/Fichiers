@@ -1,5 +1,8 @@
 package app.fichiers.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -49,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import app.fichiers.data.Kind
 import app.fichiers.data.Kinds
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
@@ -85,8 +88,8 @@ object ExtraThumbs {
     }
     private val missing = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    suspend fun load(context: Context, file: File, px: Int): ImageBitmap? {
-        val key = "${file.path}|${file.lastModified()}|$px"
+    suspend fun load(context: Context, file: File, px: Int, modified: Long): ImageBitmap? {
+        val key = "${file.path}|$modified|$px"
         cache.get(key)?.let { return it }
         if (key in missing) return null
         val bmp = withContext(Dispatchers.IO) {
@@ -155,22 +158,31 @@ fun KindBadge(kind: Kind, size: Dp, modifier: Modifier = Modifier) {
 
 /** Vignette d'un fichier (image, vidéo, PDF, APK, pochette), ou son icône de type. */
 @Composable
-fun FileThumb(file: File, isDir: Boolean, size: Dp, modifier: Modifier = Modifier, corner: Dp = size / 4, kindName: String = file.name) {
+fun FileThumb(file: File, isDir: Boolean, size: Dp, modifier: Modifier = Modifier, corner: Dp = size / 4, kindName: String = file.name, date: Long? = null) {
+    // Date déjà connue de la liste : pas de lecture du disque pendant le défilement
+    val modified = date ?: remember(file) { file.lastModified() }
     val kind = if (isDir) Kind.FOLDER else Kinds.kindOf(kindName)
     val context = LocalContext.current
     when (kind) {
-        Kind.IMAGE, Kind.VIDEO -> SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context).data(file).size(256).precision(Precision.INEXACT).crossfade(true)
-                .memoryCacheKey("${file.path}@${file.lastModified()}").build(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            loading = { KindBadge(kind, size) },
-            error = { KindBadge(kind, size) },
-        )
+        Kind.IMAGE, Kind.VIDEO -> {
+            var shown by remember(file, modified) { mutableStateOf(false) }
+            Box(modifier.size(size).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                if (!shown) KindBadge(kind, size)
+                AsyncImage(
+                    model = remember(file, modified) {
+                        ImageRequest.Builder(context).data(IndexThumb(file.path, modified)).size(256).precision(Precision.INEXACT).crossfade(true)
+                            .memoryCacheKey("${file.path}@$modified").build()
+                    },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { shown = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         Kind.APK, Kind.PDF, Kind.AUDIO -> {
             val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }.coerceAtMost(320)
-            val bmp by produceState<ImageBitmap?>(null, file.path, file.lastModified()) { value = ExtraThumbs.load(context, file, px) }
+            val bmp by produceState<ImageBitmap?>(null, file.path, modified) { value = ExtraThumbs.load(context, file, px, modified) }
             val b = bmp
             if (b != null) Image(b, null, contentScale = if (kind == Kind.APK) ContentScale.Fit else ContentScale.Crop,
                 modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
