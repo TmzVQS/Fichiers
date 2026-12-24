@@ -32,9 +32,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /** Écrans de l'appli (une pile par onglet). */
@@ -48,6 +50,7 @@ sealed interface Screen {
     data object Trash : Screen
     data object Vault : Screen
     data object Settings : Screen
+    data object ContentSearch : Screen
     data class TextEditor(val path: String) : Screen
     data class ImageViewer(val paths: List<String>, val index: Int) : Screen
     data class ArchiveView(val path: String) : Screen
@@ -87,6 +90,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as FichiersApp
     val store = app.store
     val updater = app.updater
+    val content = app.content
 
     var pickMode: PickMode? = null
     /** Appelé avec les fichiers choisis (mode sélection pour une autre appli). */
@@ -348,25 +352,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------- Recherche
 
-    data class SearchState(val query: String = "", val kind: Kind? = null, val results: List<Entry>? = null, val searching: Boolean = false)
+    /** [inside] : trouvés par leur contenu, avec le passage (null : pas encore cherché, ou fonction éteinte). */
+    data class SearchState(val query: String = "", val kind: Kind? = null, val results: List<Entry>? = null, val searching: Boolean = false,
+        val inside: List<Pair<Entry, String>>? = null)
 
     private val _search = MutableStateFlow(SearchState())
     val search: StateFlow<SearchState> = _search.asStateFlow()
     private var searchJob: Job? = null
+    private var insideJob: Job? = null
+    /** Arrête aussi la requête en cours : une lettre de plus n'attend pas la fin de la précédente. */
+    private var insideCancel: android.os.CancellationSignal? = null
 
     fun setSearch(query: String, kind: Kind? = _search.value.kind) {
-        _search.value = _search.value.copy(query = query, kind = kind)
+        _search.update { it.copy(query = query, kind = kind) }
         searchJob?.cancel()
+        insideJob?.cancel()
+        insideCancel?.cancel()
         val q = query.trim()
-        if (q.length < 2) { _search.value = _search.value.copy(results = null, searching = false); return }
+        if (q.length < 2) { _search.update { it.copy(results = null, searching = false, inside = null) }; return }
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(250) // fin de frappe
-            _search.value = _search.value.copy(searching = true)
-            fun matches(e: Entry) = kind == null || e.kind == kind || (kind == Kind.DOCUMENT && e.kind in Kinds.DOCUMENT_KINDS)
+            _search.update { it.copy(searching = true) }
+            fun matches(e: Entry) = kindMatches(e, kind)
             // 1. L'index d'Android : instantané
             val fromIndex = Media.searchByName(app, q).filter { it.file.exists() && matches(it) }
             val seen = fromIndex.map { it.path }.toHashSet()
-            _search.value = _search.value.copy(results = fromIndex)
+            _search.update { it.copy(results = fromIndex) }
             // 2. Parcours du stockage : dossiers, fichiers cachés ou pas encore indexés
             val extra = ArrayList<Entry>()
             val needle = q.lowercase()
@@ -391,9 +402,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Dossiers d'abord, puis les fichiers les plus récents
             val all = (fromIndex + extra).sortedWith(compareBy<Entry> { !it.isDir }.thenByDescending { it.modified })
-            _search.value = _search.value.copy(results = all, searching = false)
+            _search.update { it.copy(results = all, searching = false) }
+        }
+        searchInside(q, kind)
+    }
+
+    /** Dans le contenu des documents, à côté de la recherche par nom (qui n'attend jamais après). */
+    private fun searchInside(q: String, kind: Kind?) {
+        if (!store.contentOn.value) { _search.update { it.copy(inside = null) }; return }
+        val cancel = android.os.CancellationSignal().also { insideCancel = it }
+        insideJob = viewModelScope.launch(Dispatchers.IO) {
+            // Les noms d'abord : la recherche habituelle ne partage pas le disque avec celle-ci (sauf si elle s'éternise)
+            withTimeoutOrNull(900) { searchJob?.join() }
+            val hits = runCatching { content.search(q, cancel) }.getOrDefault(emptyList())
+                .map { Entry(File(it.path), false, it.size, it.modified) to it.snippet }.filter { (e, _) -> kindMatches(e, kind) }
+            ensureActive()
+            _search.update { it.copy(inside = hits) }
         }
     }
+
+    private fun kindMatches(e: Entry, kind: Kind?) = kind == null || e.kind == kind || (kind == Kind.DOCUMENT && e.kind in Kinds.DOCUMENT_KINDS)
 
     // ---------------------------------------------------------------- Nettoyage
 

@@ -120,8 +120,10 @@ object Operations {
                     execute(app, op)
                 } catch (e: CancellationException) {
                     _messages.trySend(Message("${op.title} : annulé"))
+                    app.content.recheck()
                 } catch (e: Throwable) {
                     _messages.trySend(Message("${op.title} : ${Fs.explain(e)}"))
+                    app.content.recheck()
                 }
             }.also { currentJob = it }
         }
@@ -160,6 +162,7 @@ object Operations {
         when (op) {
             is Op.Copy -> {
                 val r = Transfer(onConflict = ::askConflict, onProgress = { progress(op, it) }).run(op.sources, op.dest, op.move)
+                if (op.move) app.content.moved(op.sources.map { it to File(op.dest, it.name) })
                 scan(app, r.created + r.removed)
                 // Un favori déplacé suit son dossier
                 if (op.move) op.sources.forEach { app.store.replaceFavoritePath(it.path, File(op.dest, it.name).path) }
@@ -249,9 +252,10 @@ object Operations {
         }
     }
 
-    /** Signale les changements à l'index des médias d'Android (galeries, lecteurs). */
+    /** Signale les changements à l'index des médias d'Android (galeries, lecteurs) et à la recherche dans le contenu. */
     fun scan(context: Context, files: List<File>) {
         if (files.isEmpty()) return
+        (context.applicationContext as FichiersApp).content.changed(files)
         runCatching { MediaScannerConnection.scanFile(context, files.map { it.path }.distinct().toTypedArray(), null, null) }
     }
 

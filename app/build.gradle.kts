@@ -70,6 +70,12 @@ android {
             excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*",
                 "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }
+        jniLibs {
+            // Tesseract : compressé dans l'APK (6 Mo au lieu de 13), et seulement pour les processeurs des téléphones.
+            // Ailleurs (x86), l'appli marche pareil, sans lire les scans.
+            useLegacyPackaging = true
+            listOf("tesseract", "leptonica", "jpeg", "pngx").forEach { excludes += setOf("lib/x86/lib$it.so", "lib/x86_64/lib$it.so") }
+        }
     }
 
     testOptions {
@@ -99,6 +105,7 @@ dependencies {
     implementation(libs.xz)
     implementation(libs.junrar)
     implementation(libs.biometric)
+    implementation(libs.tesseract)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

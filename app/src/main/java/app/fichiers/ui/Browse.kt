@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -349,12 +350,20 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
     val results = remember(s.results) { s.results.orEmpty().filter(vm::accepts) }
+    // Trouvés par leur contenu : à la suite, sans répéter ceux dont le nom suffit
+    val inside = remember(s.inside, results) {
+        val seen = results.mapTo(HashSet()) { it.path }
+        s.inside.orEmpty().filter { (e, _) -> vm.accepts(e) && e.path !in seen }
+    }
+    val everything = remember(results, inside) { results + inside.map { it.first } }
+    val contentOn by vm.store.contentOn.collectAsState()
+    val offer: (@Composable () -> Unit)? = if (contentOn || vm.pickMode != null) null else ({ OfferContentSearch { vm.push(Screen.ContentSearch) } })
     val (listState, gridState) = rememberScroll(vm, "recherche:${s.query}:${s.kind}", s.results != null)
     Column(Modifier.fillMaxSize()) {
-        if (selection.isNotEmpty()) SelectionBar(vm, results, showDialog, onVault)
+        if (selection.isNotEmpty()) SelectionBar(vm, everything, showDialog, onVault)
         else Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") }
-            TextField(s.query, { vm.setSearch(it) }, placeholder = { Text("Nom de fichier ou de dossier") }, singleLine = true,
+            TextField(s.query, { vm.setSearch(it) }, placeholder = { Text(if (contentOn) "Nom ou contenu" else "Nom de fichier ou de dossier", maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
                 trailingIcon = { if (s.query.isNotEmpty()) IconButton(onClick = { vm.setSearch("") }) { Icon(Icons.Rounded.Close, "Effacer") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = {}),
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -368,10 +377,21 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
         }
         if (s.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
         when {
-            s.results == null -> EmptyState(Icons.Rounded.Search, "Recherche dans tout le téléphone", "Tape au moins 2 lettres du nom.")
-            results.isEmpty() && !s.searching -> EmptyState(Icons.Rounded.SearchOff, "Aucun résultat", "Essaie un autre mot, ou un autre filtre.")
-            else -> EntryList(results, details, selection, false, onClick = { onOpen(it, results) }, onLongClick = { vm.toggleSelect(it.path) },
-                listState = listState, gridState = gridState, showPath = true)
+            s.results == null && inside.isEmpty() -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                EmptyState(Icons.Rounded.Search, "Recherche dans tout le téléphone", if (contentOn) "Tape au moins 2 lettres du nom, ou des mots écrits dans le document." else "Tape au moins 2 lettres du nom.")
+                offer?.invoke()
+            }
+            everything.isEmpty() && !s.searching -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                EmptyState(Icons.Rounded.SearchOff, "Aucun résultat", "Essaie un autre mot, ou un autre filtre.")
+                offer?.invoke()
+            }
+            else -> EntryList(results, details, selection, false, onClick = { onOpen(it, everything) }, onLongClick = { vm.toggleSelect(it.path) },
+                listState = listState, gridState = gridState, showPath = true, footer = if (inside.isEmpty()) null else ({
+                    item(key = "contenu") { SectionTitle("Dans le contenu") }
+                    items(inside, key = { it.first.path }) { (e, text) ->
+                        EntryRow(e, null, e.path in selection, selection.isNotEmpty(), true, { onOpen(e, everything) }, { vm.toggleSelect(e.path) }, excerpt = excerpt(text))
+                    }
+                }))
         }
     }
 }

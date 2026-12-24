@@ -307,6 +307,7 @@ private fun VaultContent(vm: MainViewModel, vault: Vault, items: List<VaultItem>
             vault.lastKeptOriginal = false
             busy = "Chiffrement…"
             val ok = runCatching { vault.addUris(uris) }.getOrDefault(0)
+            vm.content.recheck()
             busy = null
             Operations.post(Message("$ok fichier${if (ok > 1) "s" else ""} mis au coffre" + if (vault.lastKeptOriginal) " (certains originaux n'ont pas pu être supprimés : fais-le toi-même)" else ""))
             Operations.notifyChanged()

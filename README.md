@@ -28,6 +28,7 @@ Pensé pour GrapheneOS (et tout Android 11+), en remplacement de « Files by Goo
 | 🏠 **Accueil** | Catégories (images, vidéos, audio, documents, téléchargés, archives, applications) avec leur taille, stockages (interne, carte SD, clé USB), favoris, fichiers récents, corbeille. |
 | 📂 **Dossiers** | Liste ou grille avec vignettes (photos, vidéos, PDF, pochettes, icônes d'applis), tri par nom (naturel : « 2 » avant « 10 »), date, taille ou type, fil d'Ariane cliquable, fichiers cachés à la demande, mise à jour en direct. |
 | 🔎 **Recherche** | Dans tout le téléphone, instantanée grâce à l'index d'Android, complétée par un parcours du stockage (dossiers, fichiers cachés). Filtres par type. |
+| 📑 **Recherche dans le contenu** | Facultative, éteinte au départ : tape « facture EDF » et le document sort, même s'il s'appelle `IMG_2031.jpg`. PDF, scans, photos et captures (même penchés), docx, odt, xlsx, txt, csv, html…, avec le passage trouvé. Tout est lu sur le téléphone, appli ouverte ou en charge ; dossiers au choix, pause, index effaçable. |
 | ✋ **Sélection** | Appui long, puis partager, copier, déplacer, supprimer, renommer (un ou plusieurs d'un coup, avec aperçu), compresser, extraire, ouvrir avec…, favoris, raccourci sur l'écran d'accueil, propriétés (taille, contenu, empreinte SHA-256). |
 | 📋 **Copier, déplacer** | En arrière-plan avec progression et annulation (notification), conflits gérés (remplacer, garder les deux, ignorer, fusionner les dossiers, « pour tous »). Un déplacement sur le même stockage est instantané. |
 | 🗑️ **Corbeille** | Ce que tu supprimes y reste 30 jours ; « Annuler » juste après, restauration à l'emplacement d'origine. |
@@ -62,6 +63,7 @@ Pensé pour GrapheneOS (et tout Android 11+), en remplacement de « Files by Goo
 - **Aucune donnée envoyée, aucun compte, aucune publicité, aucun pistage.**
 - Internet sert uniquement à vérifier et télécharger les mises à jour de Fichiers (releases GitHub de ce dépôt). Tu peux désactiver la vérification, ou couper l'accès réseau de l'appli dans les réglages de GrapheneOS : tout le reste fonctionne.
 - Fichiers demande « Accès à tous les fichiers » : c'est ce qui lui permet d'être un vrai gestionnaire de fichiers. Comme pour toute appli, Android lui interdit `Android/data` et `Android/obb`.
+- Recherche dans le contenu (si tu l'allumes) : le texte lu reste dans la mémoire privée de Fichiers, hors des sauvegardes. Le coffre-fort, la corbeille, les fichiers cachés et les dossiers `.nomedia` ne sont jamais lus ; un fichier supprimé ou mis au coffre en sort aussitôt.
 - Coffre-fort : une clé maîtresse aléatoire chiffre tout ; elle est protégée par ton code (PBKDF2, 210 000 itérations) et, en option, par une clé du coffre matériel d'Android liée à ton empreinte. Après 5 codes faux, l'attente augmente. **Sans le code, personne (pas même toi) ne peut récupérer le contenu**, et désinstaller Fichiers efface le coffre.
 
 ## 📥 Installer
@@ -79,4 +81,4 @@ JDK 21, Android SDK 37. Publication : `scripts/release.sh <version> "notes"` (AP
 
 ## Licence
 
-[GPL-3.0](LICENSE). Bibliothèques : Apache Commons Compress, XZ for Java, junrar, Coil, OkHttp, AndroidX.
+[GPL-3.0](LICENSE). Bibliothèques : Apache Commons Compress, XZ for Java, junrar, Coil, OkHttp, AndroidX, Tesseract (Apache 2.0, par Tesseract4Android) et ses données françaises « tessdata_fast » (Apache 2.0), Leptonica (BSD).

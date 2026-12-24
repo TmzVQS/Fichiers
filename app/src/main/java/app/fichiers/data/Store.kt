@@ -48,6 +48,23 @@ class Store(context: Context) {
     val autoCheckUpdates: StateFlow<Boolean> = _autoUpdate.asStateFlow()
     fun setAutoCheckUpdates(on: Boolean) { sp.edit { putBoolean("auto_update", on) }; _autoUpdate.value = on }
 
+    // ---------------------------------------------------------------- Recherche dans le contenu
+
+    private val _contentOn = bool("content_on", false)
+    /** Chercher aussi dans le contenu des documents (éteint au départ). */
+    val contentOn: StateFlow<Boolean> = _contentOn.asStateFlow()
+    fun setContentOn(on: Boolean) { sp.edit { putBoolean("content_on", on) }; _contentOn.value = on }
+
+    private val _contentPaused = bool("content_paused", false)
+    val contentPaused: StateFlow<Boolean> = _contentPaused.asStateFlow()
+    fun setContentPaused(on: Boolean) { sp.edit { putBoolean("content_paused", on) }; _contentPaused.value = on }
+
+    private val _contentFolders = MutableStateFlow(if (sp.contains("content_folders")) readList("content_folders")
+        else listOf("Documents", "Download", "DCIM", "Pictures").map { java.io.File(Volumes.internalRoot, it).path })
+    /** Dossiers analysés (chemins). */
+    val contentFolders: StateFlow<List<String>> = _contentFolders.asStateFlow()
+    fun setContentFolders(list: List<String>) { writeList("content_folders", list); _contentFolders.value = list }
+
     // ---------------------------------------------------------------- Favoris et dossiers récents
 
     private fun readList(key: String): List<String> = runCatching {

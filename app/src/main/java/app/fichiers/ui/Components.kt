@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +90,8 @@ fun EntryList(
     showPath: Boolean = false,
     bottomPadding: androidx.compose.ui.unit.Dp = 96.dp,
     header: (@Composable () -> Unit)? = null,
+    /** Suite de la liste (pas en grille). */
+    footer: (LazyListScope.() -> Unit)? = null,
 ) {
     if (grid) {
         LazyVerticalGrid(GridCells.Adaptive(108.dp), modifier.fillMaxSize(), gridState,
@@ -104,6 +108,7 @@ fun EntryList(
             items(entries, key = { it.path }) { e ->
                 EntryRow(e, details[e.path], e.path in selection, selection.isNotEmpty(), showPath, { onClick(e) }, { onLongClick(e) })
             }
+            footer?.invoke(this)
         }
     }
 }
@@ -118,6 +123,8 @@ fun EntryRow(
     showPath: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    /** Passage trouvé dans le document. */
+    excerpt: AnnotatedString? = null,
 ) {
     val c = MaterialTheme.colorScheme
     Row(
@@ -137,6 +144,8 @@ fun EntryRow(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(e.name, color = c.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (excerpt != null) Text(excerpt, color = c.onSurface, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = 2.dp))
             Text(if (showPath) (e.file.parentFile?.name ?: "") + " · " + subtitle(e, detail) else subtitle(e, detail),
                 color = c.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

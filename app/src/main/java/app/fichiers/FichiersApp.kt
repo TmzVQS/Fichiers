@@ -3,6 +3,7 @@ package app.fichiers
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import app.fichiers.content.ContentSearch
 import app.fichiers.data.Store
 import app.fichiers.data.Volumes
 import app.fichiers.update.Updater
@@ -27,6 +28,7 @@ class FichiersApp : Application(), SingletonImageLoader.Factory {
     lateinit var store: Store; private set
     lateinit var updater: Updater; private set
     lateinit var vault: Vault; private set
+    lateinit var content: ContentSearch; private set
 
     /** Vignettes : images et images de vidéos. */
     override fun newImageLoader(context: PlatformContext): ImageLoader =
@@ -34,15 +36,18 @@ class FichiersApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Processus à part qui lit les documents (ReaderService) : rien de tout cela ne le concerne
+        if (getProcessName() != packageName) return
         store = Store(this)
         updater = Updater(this)
         vault = Vault(this)
+        content = ContentSearch(this)
         vault.clearOpened()
         // Coffre : verrouillé dès qu'on quitte l'appli ; les copies déchiffrées pour d'autres applis
         // sont effacées au retour (le temps que l'autre appli les lise)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) { vault.clearOpened() }
-            override fun onStop(owner: LifecycleOwner) { vault.onAppHidden() }
+            override fun onStart(owner: LifecycleOwner) { vault.clearOpened(); content.onAppVisible() }
+            override fun onStop(owner: LifecycleOwner) { vault.onAppHidden(); content.onAppHidden() }
         })
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL_OPERATIONS, getString(R.string.channel_operations), NotificationManager.IMPORTANCE_LOW))

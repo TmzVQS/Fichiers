@@ -167,7 +167,10 @@ fun DialogHost(vm: MainViewModel, dialog: DialogState?, dismiss: () -> Unit) {
             } else d.file.renameTo(target)
             if (ok) {
                 vm.store.replaceFavoritePath(d.file.path, target.path)
-                Operations.scan(context, listOf(d.file, target))
+                vm.background {
+                    vm.content.moved(listOf(d.file to target))
+                    Operations.scan(context, listOf(d.file, target))
+                }
                 if (Kinds.extension(d.file.name) != Kinds.extension(n) && !d.file.isDirectory) Operations.post(Message("Extension modifiée : le fichier pourrait ne plus s'ouvrir correctement."))
             } else Operations.post(Message("Impossible de renommer « ${d.file.name} »"))
             vm.clearSelection(); Operations.notifyChanged()
@@ -207,7 +210,9 @@ fun DialogHost(vm: MainViewModel, dialog: DialogState?, dismiss: () -> Unit) {
             dismiss(); vm.clearSelection()
             vm.background {
                 try {
+                    val names = BatchRename.preview(d.files, rule).map { (f, n, _) -> f to File(f.parentFile, n) }
                     val renamed = BatchRename.apply(d.files, rule)
+                    vm.content.moved(names)
                     Operations.scan(context, d.files + renamed)
                     Operations.post(Message("${renamed.size} éléments renommés"))
                 } catch (e: IOException) {

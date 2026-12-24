@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -40,7 +41,7 @@ import app.fichiers.BuildConfig
 import app.fichiers.update.Updater
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -68,6 +69,15 @@ fun SettingsScreen(vm: MainViewModel) {
                 SectionTitle("Affichage")
                 SwitchRow("Fichiers cachés", "Ceux dont le nom commence par un point", hidden) { vm.store.setShowHidden(it) }
                 SwitchRow("Taille des dossiers", "Calculée dans les listes (plus lent sur les gros dossiers)", sizes) { vm.store.setFolderSizes(it) }
+                SectionTitle("Recherche")
+                val inside by vm.store.contentOn.collectAsState()
+                Row(Modifier.fillMaxWidth().clickable { vm.push(Screen.ContentSearch) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Recherche dans le contenu", fontSize = 16.sp, color = c.onSurface)
+                        Text(if (inside) "Allumée : le texte des documents, scans et photos est cherché aussi" else "Éteinte : seuls les noms de fichiers sont cherchés", fontSize = 13.sp, color = c.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.onSurfaceVariant)
+                }
                 SectionTitle("Suppression")
                 SwitchRow("Corbeille", if (trash) "Supprimer met à la corbeille : récupérable 30 jours" else "Supprimer efface tout de suite, pour de bon", trash) { vm.store.setUseTrash(it) }
                 SectionTitle("Accès aux fichiers")

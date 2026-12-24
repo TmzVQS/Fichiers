@@ -79,6 +79,7 @@ import app.fichiers.ui.CategoryScreen
 import app.fichiers.ui.CleanListScreen
 import app.fichiers.ui.CleanScreen
 import app.fichiers.ui.ConflictDialog
+import app.fichiers.ui.ContentSearchScreen
 import app.fichiers.ui.DialogHost
 import app.fichiers.ui.DialogState
 import app.fichiers.ui.FichiersTheme
@@ -99,7 +100,9 @@ import app.fichiers.ui.TrashScreen
 import app.fichiers.ui.VaultScreen
 import app.fichiers.ui.openEntry
 import app.fichiers.vault.Vault
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : FragmentActivity() {
@@ -208,6 +211,7 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                         Screen.Trash -> TrashScreen(vm)
                         Screen.Vault -> VaultScreen(vm)
                         Screen.Settings -> SettingsScreen(vm)
+                        Screen.ContentSearch -> ContentSearchScreen(vm)
                         is Screen.TextEditor -> androidx.compose.runtime.key(current) { TextEditorScreen(vm, current.path) }
                         is Screen.ImageViewer -> ImageViewerScreen(vm, current.paths, current.index, showDialog)
                         is Screen.MediaPlayer -> androidx.compose.runtime.key(current) { MediaPlayerScreen(vm, current.paths, current.index) }
@@ -266,6 +270,8 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                     vaultAsk = null; vm.clearSelection(); vaultBusy = true
                     // Va au bout même si on quitte l'écran
                     app.scope.launch {
+                        // Ce qui part au coffre quitte d'abord la recherche dans le contenu
+                        withContext(Dispatchers.IO) { app.content.forget(files) }
                         val n = runCatching { app.vault.addFiles(files) }.getOrDefault(0)
                         vaultBusy = false
                         Operations.scan(app, files)
