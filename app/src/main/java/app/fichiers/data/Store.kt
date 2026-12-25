@@ -30,6 +30,11 @@ class Store(context: Context) {
     val grid: StateFlow<Boolean> = _grid.asStateFlow()
     fun setGrid(on: Boolean) { sp.edit { putBoolean("grid", on) }; _grid.value = on }
 
+    private val _theme = MutableStateFlow(sp.getString("theme", null) ?: "auto")
+    /** Apparence : « auto » (suit le téléphone), « light » ou « dark ». */
+    val theme: StateFlow<String> = _theme.asStateFlow()
+    fun setTheme(t: String) { sp.edit { putString("theme", t) }; _theme.value = t }
+
     private val _showHidden = bool("show_hidden", false)
     val showHidden: StateFlow<Boolean> = _showHidden.asStateFlow()
     fun setShowHidden(on: Boolean) { sp.edit { putBoolean("show_hidden", on) }; _showHidden.value = on }

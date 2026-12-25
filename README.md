@@ -29,13 +29,14 @@ Pensé pour GrapheneOS (et tout Android 11+), en remplacement de « Files by Goo
 | 📂 **Dossiers** | Liste ou grille avec vignettes (photos, vidéos, PDF, pochettes, icônes d'applis), tri par nom (naturel : « 2 » avant « 10 »), date, taille ou type, fil d'Ariane cliquable, fichiers cachés à la demande, mise à jour en direct. |
 | 🔎 **Recherche** | Dans tout le téléphone, instantanée grâce à l'index d'Android, complétée par un parcours du stockage (dossiers, fichiers cachés). Filtres par type. |
 | 📑 **Recherche dans le contenu** | Facultative, éteinte au départ : tape « facture EDF » et le document sort, même s'il s'appelle `IMG_2031.jpg`. PDF, scans, photos et captures (même penchés), docx, odt, xlsx, txt, csv, html…, avec le passage trouvé. Tout est lu sur le téléphone, appli ouverte ou en charge ; dossiers au choix, pause, index effaçable. |
-| ✋ **Sélection** | Appui long, puis partager, copier, déplacer, supprimer, renommer (un ou plusieurs d'un coup, avec aperçu), compresser, extraire, ouvrir avec…, favoris, raccourci sur l'écran d'accueil, propriétés (taille, contenu, empreinte SHA-256). |
+| ✋ **Sélection** | Appui long, puis partager, copier, déplacer, supprimer en bas de l'écran ; dans « ••• » : renommer (un ou plusieurs d'un coup, avec aperçu), compresser, extraire, ouvrir avec…, favoris, raccourci sur l'écran d'accueil, propriétés (taille, contenu, empreinte SHA-256). |
 | 📋 **Copier, déplacer** | En arrière-plan avec progression et annulation (notification), conflits gérés (remplacer, garder les deux, ignorer, fusionner les dossiers, « pour tous »). Un déplacement sur le même stockage est instantané. |
 | 🗑️ **Corbeille** | Ce que tu supprimes y reste 30 jours ; « Annuler » juste après, restauration à l'emplacement d'origine. |
 | 🗜️ **Archives** | Contenu des zip, 7z (même protégés par mot de passe), rar, tar, tar.gz/xz/bz2, gz… ; tout extraire ou seulement une partie ; création de zip. Protégé contre les archives piégées. |
 | 📝 **Visionneuses** | Éditeur de texte (enregistrement sûr), visionneuse de photos (balayer, zoomer), installation d'APK avec la version installée. |
 | 🎵 **Musique et vidéos** | Lecteur intégré : un appui et ça joue, avec la pochette du morceau ; précédent / suivant parmi les fichiers du dossier. Mis en pause quand l'écran s'éteint. |
 | 📄 **PDF** | Lecteur intégré : pages les unes sous les autres, numéro de page, pincer ou double-toucher pour zoomer. Pour un PDF protégé par mot de passe, « Ouvrir avec » une autre appli. |
+| 🌗 **Apparence** | Claire, sombre ou comme le téléphone (Réglages › Apparence). Sur tablette ou pliant ouvert, les onglets passent à gauche. |
 | 📎 **Joindre un fichier** | Les autres applis peuvent utiliser Fichiers pour choisir un fichier (filtré par type). |
 
 ### Nettoyer

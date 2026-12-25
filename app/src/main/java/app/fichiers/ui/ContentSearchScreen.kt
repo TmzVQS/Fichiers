@@ -1,7 +1,5 @@
 package app.fichiers.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,25 +9,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FindInPage
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,8 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -54,9 +49,9 @@ import app.fichiers.content.Query
 import app.fichiers.data.Fs
 import app.fichiers.data.Volumes
 import app.fichiers.service.plural
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** Passage trouvé dans un document, mots cherchés en gras. */
 @Composable
@@ -74,15 +69,8 @@ internal fun excerpt(snippet: String): AnnotatedString {
 /** Sous une recherche sans résultat : la fonction existe, éteinte. */
 @Composable
 internal fun OfferContentSearch(onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerLow).clickable(onClick = onClick).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.FindInPage, null, tint = c.primary)
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text("Chercher aussi dans le contenu", fontSize = 16.sp, color = c.onSurface)
-            Text("Retrouver une facture ou un scan par ce qui est écrit dedans", fontSize = 13.sp, color = c.onSurfaceVariant)
-        }
+    MenuCard(Modifier.padding(horizontal = 16.dp)) {
+        MenuRow(Icons.Rounded.FindInPage, Color(0xFF0E8C8A), "Chercher aussi dans le contenu", "Retrouver une facture ou un scan par ce qui est écrit dedans", onClick = onClick)
     }
 }
 
@@ -123,22 +111,23 @@ fun ContentSearchScreen(vm: MainViewModel) {
         TopAppBar(navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") } },
             // Rapetisse avec un gros texte plutôt que d'être coupé
             title = { Text("Recherche dans le contenu", maxLines = 1, softWrap = false,
-                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 22.sp, stepSize = 1.sp)) })
-        LazyColumn(contentPadding = PaddingValues(bottom = 48.dp)) {
+                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 1.sp)) })
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBottomPad.current)) {
             item {
-                SwitchRow("Chercher dans le contenu", "Tape « facture EDF » : le document sort, même s'il s'appelle IMG_2031.jpg", on) { vm.content.setOn(it) }
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(8.dp))
+                MenuCard(inset = 16.dp) { SwitchRow("Chercher dans le contenu", "Tape « facture EDF » : le document sort, même s'il s'appelle IMG_2031.jpg", on) { vm.content.setOn(it) } }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "Fichiers lit le texte des PDF, des documents (Word, LibreOffice, tableurs, texte) et ce qui est écrit sur les scans, photos et captures d'écran.",
                         "Tout se fait sur ce téléphone, rien n'est envoyé. Le texte lu est gardé dans la mémoire privée de l'appli, jamais dans les sauvegardes.",
                         "Le coffre-fort, la corbeille, les fichiers cachés et les dossiers masqués aux galeries (.nomedia) ne sont jamais lus.",
                         "L'analyse avance quand Fichiers est ouvert, ou en charge. La première fois peut être longue s'il y a beaucoup de photos.",
-                    ).forEach { Text(it, fontSize = 14.sp, color = c.onSurfaceVariant) }
+                    ).forEach { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = c.onSurfaceVariant) }
                 }
             }
             if (on || (s.indexed ?: 0) > 0) item {
-                SectionTitle("Index")
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                GroupLabel("Index")
+                SoftCard {
                     val left = s.total - s.done
                     Text(when {
                         !on -> "Éteint"
@@ -147,13 +136,13 @@ fun ContentSearchScreen(vm: MainViewModel) {
                         s.lowBattery -> "En attente : reprendra en charge"
                         left > 0 -> "En attente : encore ${plural(left, "fichier")}"
                         else -> "À jour"
-                    }, fontSize = 16.sp, color = c.onSurface)
+                    }, fontWeight = FontWeight.SemiBold)
                     if (on && s.running) {
-                        LinearProgressIndicator({ if (s.total == 0) 0f else s.done.toFloat() / s.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp), drawStopIndicator = {})
-                        Text(s.current.orEmpty(), fontSize = 13.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        LinearProgressIndicator({ if (s.total == 0) 0f else s.done.toFloat() / s.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                        Text(s.current.orEmpty(), fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
                     s.indexed?.let { n ->
-                        Text(if (n == 0) "Aucun document dans l'index" else "${plural(n, "document")} avec du texte · ${Fs.formatSize(s.bytes)}", fontSize = 13.sp, color = c.onSurfaceVariant)
+                        Text(if (n == 0) "Aucun document dans l'index" else "${plural(n, "document")} avec du texte · ${Fs.formatSize(s.bytes)}", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
                     }
                     FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (on) OutlinedButton(onClick = { vm.content.setPaused(!paused) }) { Text(if (paused) "Reprendre" else "Mettre en pause") }
@@ -161,21 +150,21 @@ fun ContentSearchScreen(vm: MainViewModel) {
                     }
                 }
             }
-            item { SectionTitle("Dossiers analysés") }
-            items(folders, key = { it.path }) { f ->
+            item { GroupLabel("Dossiers analysés") }
+            itemsIndexed(folders, key = { _, f -> f.path }) { i, f ->
                 val checked = f.path in chosen
-                fun toggle() = vm.content.setFolders(if (checked) chosen - f.path else chosen + f.path)
-                Row(Modifier.fillMaxWidth().clickable { toggle() }.padding(start = 20.dp, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.groupPart(i == 0, i == folders.lastIndex, side = 0.dp).toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) { vm.content.setFolders(if (checked) chosen - f.path else chosen + f.path) }
+                    .heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(f.title, fontSize = 16.sp, color = c.onSurface)
-                        if (f.subtitle != null) Text(f.subtitle, fontSize = 13.sp, color = c.onSurfaceVariant)
+                        Text(f.title)
+                        if (f.subtitle != null) Text(f.subtitle, fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
                     }
-                    Checkbox(checked, { toggle() })
+                    Spacer(Modifier.width(12.dp)); Checkbox(checked, null)
                 }
             }
         }
     }
-    if (erase) AlertDialog(onDismissRequest = { erase = false },
+    if (erase) Alert(onDismissRequest = { erase = false }, danger = true,
         title = { Text("Effacer l'index ?") },
         text = { Text("Le texte lu est effacé et la recherche dans le contenu s'éteint. Tes fichiers ne changent pas.") },
         confirmButton = { TextButton(onClick = { erase = false; vm.content.erase() }) { Text("Effacer") } },

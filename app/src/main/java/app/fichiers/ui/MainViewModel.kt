@@ -61,7 +61,11 @@ sealed interface Screen {
 enum class Tab { BROWSE, CLEAN, VAULT }
 
 /** Un écran plein écran (visionneuse) masque la barre des onglets. */
-object Immersive { var on by androidx.compose.runtime.mutableStateOf(false) }
+object Immersive {
+    var on by androidx.compose.runtime.mutableStateOf(false)
+    /** Sélection dans le coffre : ses actions prennent la place des onglets. */
+    var selecting by androidx.compose.runtime.mutableStateOf(false)
+}
 
 /** Suggestions de nettoyage. */
 enum class CleanKind(val title: String, val description: String) {

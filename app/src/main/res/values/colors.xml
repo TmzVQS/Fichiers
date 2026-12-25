@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#FF3557D6</color>
+    <!-- Fond pendant le lancement, le même que celui des écrans -->
+    <color name="window_background">#FFF2F2F7</color>
 </resources>

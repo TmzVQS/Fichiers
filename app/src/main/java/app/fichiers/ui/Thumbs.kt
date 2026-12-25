@@ -1,8 +1,5 @@
 package app.fichiers.ui
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -13,10 +10,12 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
@@ -27,8 +26,8 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Slideshow
@@ -38,15 +37,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -56,9 +62,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 fun kindIcon(kind: Kind): ImageVector = when (kind) {
     Kind.FOLDER -> Icons.Rounded.Folder
@@ -145,14 +151,13 @@ object ExtraThumbs {
     }
 }
 
-/** Icône de type, sur une pastille de sa couleur. */
+/** Icône de type, blanche sur une pastille de sa couleur. */
 @Composable
 fun KindBadge(kind: Kind, size: Dp, modifier: Modifier = Modifier) {
-    val dark = isSystemInDarkTheme()
-    val color = kindColor(kind, dark)
-    Box(modifier.size(size).clip(RoundedCornerShape(size / 4)).background(color.copy(alpha = if (dark) 0.16f else 0.11f)),
-        contentAlignment = Alignment.Center) {
-        Icon(kindIcon(kind), null, tint = color, modifier = Modifier.size((size * 0.56f).coerceAtMost(40.dp)))
+    val base = kindColor(kind)
+    val top = androidx.compose.ui.graphics.lerp(base, Color.White, .22f)
+    Box(modifier.size(size).clip(RoundedCornerShape(size * .26f)).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, base))), contentAlignment = Alignment.Center) {
+        Icon(kindIcon(kind), null, tint = Color.White, modifier = Modifier.size((size * 0.58f).coerceAtMost(44.dp)))
     }
 }
 
@@ -185,7 +190,9 @@ fun FileThumb(file: File, isDir: Boolean, size: Dp, modifier: Modifier = Modifie
             val bmp by produceState<ImageBitmap?>(null, file.path, modified) { value = ExtraThumbs.load(context, file, px, modified) }
             val b = bmp
             if (b != null) Image(b, null, contentScale = if (kind == Kind.APK) ContentScale.Fit else ContentScale.Crop,
-                modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh))
+                modifier = modifier.size(size).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    // Page blanche sur carte blanche : un trait fin la détoure
+                    .then(if (kind == Kind.PDF) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(corner)) else Modifier))
             else KindBadge(kind, size, modifier)
         }
         else -> KindBadge(kind, size, modifier)

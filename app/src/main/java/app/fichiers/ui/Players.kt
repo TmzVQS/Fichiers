@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -17,51 +16,46 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,12 +68,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.fichiers.Opener
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Lecteur de musique et de vidéos : les autres fichiers du même genre dans le dossier suivent
@@ -129,16 +123,9 @@ fun MediaPlayerScreen(vm: MainViewModel, paths: List<String>, start: Int) {
                 if (isAudio) { controllerShowTimeoutMs = 0; controllerHideOnTouch = false; showController() } else controllerShowTimeoutMs = 3500
             }
         }, Modifier.fillMaxSize().navigationBarsPadding())
-        Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour", tint = Color.White) }
-            Column(Modifier.weight(1f)) {
-                Text(current.name, color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (paths.size > 1) Text("${index + 1} / ${paths.size}", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-            }
-            IconButton(onClick = { Opener.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Partager", tint = Color.White) }
-            IconButton(onClick = { player.pause(); Opener.view(context, current, choose = true) }) {
-                Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Ouvrir avec", tint = Color.White)
-            }
+        PhotoBar(current.name, if (paths.size > 1) "${index + 1} / ${paths.size}" else null, onBack = { vm.back() }) {
+            PhotoButton(Icons.Rounded.Share, "Partager") { Opener.share(context, listOf(current)) }
+            PhotoButton(Icons.AutoMirrored.Rounded.OpenInNew, "Ouvrir avec") { player.pause(); Opener.view(context, current, choose = true) }
         }
     }
 }
@@ -171,11 +158,11 @@ fun PdfScreen(vm: MainViewModel, path: String) {
                 Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.PictureAsPdf, null, tint = Color.White)
                 Text(if (locked) "Ce PDF est protégé par un mot de passe." else "Ce PDF ne peut pas être affiché.", color = Color.White,
                     modifier = Modifier.padding(top = 12.dp))
-                TextButton(onClick = { Opener.view(context, file, choose = true) }) { Text("Ouvrir avec une autre appli") }
+                Button(onClick = { Opener.view(context, file, choose = true) }, Modifier.padding(top = 16.dp)) { Text("Ouvrir avec une autre appli") }
             }
             else -> {
                 val r = d.getOrThrow()
-                LazyColumn(state = list, contentPadding = PaddingValues(top = 72.dp, bottom = 24.dp, start = 8.dp, end = 8.dp),
+                LazyColumn(state = list, contentPadding = PaddingValues(top = 104.dp, bottom = 24.dp, start = 8.dp, end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                         // Largeur connue dès la mise en page (pointerInput ne démarre qu'au premier toucher)
@@ -205,14 +192,12 @@ fun PdfScreen(vm: MainViewModel, path: String) {
                 val page by remember { derivedStateOf { list.firstVisibleItemIndex + 1 } }
                 Text("$page / ${r.pageCount}", color = Color.White, fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
-                        .background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp))
+                        .background(Color(0xD9242426), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 4.dp))
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color(0xCC000000)).statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour", tint = Color.White) }
-            Text(file.name, color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-            IconButton(onClick = { Opener.share(context, listOf(file)) }) { Icon(Icons.Rounded.Share, "Partager", tint = Color.White) }
-            IconButton(onClick = { Opener.view(context, file, choose = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Ouvrir avec", tint = Color.White) }
+        PhotoBar(file.name, onBack = { vm.back() }) {
+            PhotoButton(Icons.Rounded.Share, "Partager") { Opener.share(context, listOf(file)) }
+            PhotoButton(Icons.AutoMirrored.Rounded.OpenInNew, "Ouvrir avec") { Opener.view(context, file, choose = true) }
         }
     }
 }

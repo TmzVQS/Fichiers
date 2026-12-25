@@ -1,16 +1,13 @@
 package app.fichiers.ui
 
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -20,16 +17,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,21 +41,12 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,17 +57,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,13 +89,14 @@ import app.fichiers.service.Op
 import app.fichiers.service.Operations
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val MAX_EDIT_BYTES = 5L * 1024 * 1024
 
@@ -161,9 +161,9 @@ fun TextEditorScreen(vm: MainViewModel, path: String) {
         TopAppBar(
             navigationIcon = { IconButton(onClick = { if (modified) askSave = true else vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") } },
             title = {
-                Column {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(file.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    if (modified) Text("Modifié", fontSize = 12.sp, color = c.primary)
+                    if (modified) Text("Modifié", fontSize = 12.sp, lineHeight = 16.sp, color = c.primary)
                 }
             },
             actions = {
@@ -171,25 +171,23 @@ fun TextEditorScreen(vm: MainViewModel, path: String) {
                 if (readOnly == null) IconButton(onClick = { save() }, enabled = modified) { Icon(Icons.Rounded.Save, "Enregistrer") }
             },
         )
-        readOnly?.let { Text(it, fontSize = 13.sp, color = c.onSurfaceVariant, modifier = Modifier.background(c.surfaceContainer).fillMaxWidth().padding(12.dp)) }
-        if (original == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        readOnly?.let { Text(it, fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh).fillMaxWidth().padding(12.dp)) }
+        if (original == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         else {
             val textStyle = TextStyle(color = c.onSurface, fontSize = 14.sp, fontFamily = FontFamily.Monospace, lineHeight = 20.sp)
             val mod = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).let { if (wrap) it else it.horizontalScroll(rememberScrollState()) }
-                .padding(horizontal = 14.dp, vertical = 10.dp).navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp).navigationBarsPadding()
             BasicTextField(text, { if (readOnly == null) text = it }, mod.let { if (wrap) it.fillMaxWidth() else it.width(4000.dp) },
                 readOnly = readOnly != null, textStyle = textStyle, cursorBrush = SolidColor(c.primary))
         }
     }
-    if (askSave) AlertDialog(
-        onDismissRequest = { askSave = false },
+    if (askSave) Alert(
+        onDismissRequest = { askSave = false }, stacked = true,
         title = { Text("Enregistrer les modifications ?") },
         confirmButton = { TextButton(onClick = { askSave = false; save { vm.back() } }) { Text("Enregistrer") } },
         dismissButton = {
-            Row {
-                TextButton(onClick = { askSave = false; original = text; vm.back() }) { Text("Ne pas enregistrer", color = c.error) }
-                TextButton(onClick = { askSave = false }) { Text("Annuler") }
-            }
+            CompositionLocalProvider(LocalActions provides Actions.ALERT_DANGER) { TextButton(onClick = { askSave = false; original = text; vm.back() }) { Text("Ne pas enregistrer") } }
+            TextButton(onClick = { askSave = false }) { Text("Annuler") }
         },
     )
 }
@@ -205,31 +203,19 @@ fun ImageViewerScreen(vm: MainViewModel, paths: List<String>, start: Int, showDi
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { paths[it] }) { i -> ZoomableImage(File(paths[i])) { chrome = !chrome } }
         if (chrome) {
-            Row(Modifier.fillMaxWidth().background(Color(0x99000000)).statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour", tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text(current.name, color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    Text("${pager.currentPage + 1} / ${paths.size} · ${formatDate(current.lastModified())}", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-                }
+            PhotoBar(current.name, "${pager.currentPage + 1} / ${paths.size} · ${formatDate(current.lastModified())}", onBack = { vm.back() }) {
+                PhotoButton(Icons.Rounded.Info, "Propriétés") { showDialog(DialogState.Properties(listOf(current))) }
             }
-            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)).navigationBarsPadding().padding(8.dp)) {
-                listOf(
-                    Triple(Icons.Rounded.Share, "Partager") { Opener.share(context, listOf(current)) },
-                    Triple(Icons.AutoMirrored.Rounded.OpenInNew, "Ouvrir avec") { if (!Opener.view(context, current, choose = true)) Unit },
-                    Triple(Icons.Rounded.Info, "Propriétés") { showDialog(DialogState.Properties(listOf(current))) },
-                    Triple(Icons.Rounded.Delete, "Supprimer") { showDialog(DialogState.Delete(listOf(current))) },
-                ).forEach { (icon, label, action) ->
-                    Column(Modifier.weight(1f).clickable(onClick = action).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icon, label, tint = Color.White)
-                        Text(label, color = Color.White, fontSize = 11.sp)
-                    }
-                }
-            }
+            ActionBar(listOf(
+                MenuItem("Partager", Icons.Rounded.Share) { Opener.share(context, listOf(current)) },
+                MenuItem("Ouvrir avec", Icons.AutoMirrored.Rounded.OpenInNew) { Opener.view(context, current, choose = true) },
+                MenuItem("Supprimer", Icons.Rounded.Delete, danger = true) { showDialog(DialogState.Delete(listOf(current))) },
+            ), Modifier.align(Alignment.BottomCenter), onPhoto = true)
         }
     }
     // Photo supprimée depuis la visionneuse : on revient à la liste
     val changes by Operations.changes.collectAsState()
-    LaunchedEffect(changes) { if (changes > 0 && !current.exists()) vm.back() }
+    LaunchedEffect(changes) { if (changes > 0 && !current.exists() && (vm.current as? Screen.ImageViewer)?.paths === paths) vm.back() }
 }
 
 @Composable
@@ -337,38 +323,38 @@ fun ArchiveScreen(vm: MainViewModel, path: String) {
         TopAppBar(
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Retour") } },
             title = {
-                Column {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(file.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    if (entries != null) Text("${list.count { !it.isDir }} fichiers · ${Fs.formatSize(total)} une fois extraits", fontSize = 12.sp, color = c.onSurfaceVariant)
+                    if (entries != null) Text("${list.count { !it.isDir }} fichiers · ${Fs.formatSize(total)} une fois extraits", fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, color = c.onSurfaceVariant)
                 }
             },
         )
         when {
             error != null -> EmptyState(Icons.Rounded.Info, "Impossible d'ouvrir cette archive", error)
-            entries == null -> if (!askPassword) LinearProgressIndicator(Modifier.fillMaxWidth()) else EmptyState(Icons.Rounded.Lock, "Archive protégée par mot de passe")
-            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
-                items(list, key = { it.path }) { e ->
+            entries == null -> if (!askPassword) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) else EmptyState(Icons.Rounded.Lock, "Archive protégée par mot de passe")
+            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+                itemsIndexed(list, key = { _, e -> e.path }) { i, e ->
                     val depth = e.path.trimEnd('/').count { it == '/' }
-                    Row(Modifier.fillMaxWidth().clickable { checked = if (e.path in checked) checked - e.path else checked + e.path }
-                        .padding(start = (16 + depth * 16).dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.groupPart(i == 0, i == list.lastIndex, (64 + depth * 16).dp).clickable { checked = if (e.path in checked) checked - e.path else checked + e.path }
+                        .heightIn(min = 56.dp).padding(start = (16 + depth * 16).dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         KindBadge(if (e.isDir) app.fichiers.data.Kind.FOLDER else app.fichiers.data.Kinds.kindOf(e.path), 34.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(e.path.trimEnd('/').substringAfterLast('/'), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            if (!e.isDir && e.size >= 0) Text(Fs.formatSize(e.size), fontSize = 12.sp, color = c.onSurfaceVariant)
+                            Text(e.path.trimEnd('/').substringAfterLast('/'), fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                            if (!e.isDir && e.size >= 0) Text(Fs.formatSize(e.size), fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
                         }
                         Checkbox(e.path in checked, { on -> checked = if (on) checked + e.path else checked - e.path })
                     }
                 }
             }
         }
-        if (entries != null) Surface(tonalElevation = 3.dp) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
-                Text("Vers « ${dest.name} », à côté de l'archive", fontSize = 13.sp, color = c.onSurfaceVariant)
+        if (entries != null) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Vers « ${dest.name} », à côté de l'archive", fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center, color = c.onSurfaceVariant)
                 Row(Modifier.padding(top = 8.dp)) {
-                    if (checked.isNotEmpty()) OutlinedButton(onClick = { extract(checked) }, Modifier.weight(1f)) { Text("Extraire (${checked.size})") }
+                    if (checked.isNotEmpty()) OutlinedButton(onClick = { extract(checked) }, Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Extraire (${checked.size})") }
                     if (checked.isNotEmpty()) Spacer(Modifier.width(10.dp))
-                    Button(onClick = { extract(null) }, Modifier.weight(1f)) { Text("Tout extraire") }
+                    Button(onClick = { extract(null) }, Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Tout extraire") }
                 }
             }
         }
@@ -378,9 +364,8 @@ fun ArchiveScreen(vm: MainViewModel, path: String) {
         AlertDialog(
             onDismissRequest = { askPassword = false; vm.back() },
             title = { Text(if (wrong) "Mot de passe incorrect" else "Archive protégée") },
-            text = { OutlinedTextField(pwd, { pwd = it }, singleLine = true, label = { Text("Mot de passe") }, visualTransformation = PasswordVisualTransformation()) },
+            text = { OutlinedTextField(pwd, { pwd = it }, Modifier.fillMaxWidth().focusRequester(rememberFocus()), singleLine = true, label = { Text("Mot de passe") }, visualTransformation = PasswordVisualTransformation()) },
             confirmButton = { TextButton(onClick = { askPassword = false; password = pwd }, enabled = pwd.isNotEmpty()) { Text("Ouvrir") } },
-            dismissButton = { TextButton(onClick = { askPassword = false; vm.back() }) { Text("Annuler") } },
         )
     }
 }

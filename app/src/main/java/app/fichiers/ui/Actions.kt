@@ -1,30 +1,41 @@
 package app.fichiers.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import app.fichiers.Opener
 import app.fichiers.data.Archives
 import app.fichiers.data.BatchRename
@@ -32,9 +43,9 @@ import app.fichiers.data.Entry
 import app.fichiers.data.Fs
 import app.fichiers.data.Kind
 import app.fichiers.data.Kinds
+import app.fichiers.service.Message
 import app.fichiers.service.Op
 import app.fichiers.service.Operations
-import app.fichiers.service.Message
 import java.io.File
 import java.io.IOException
 
@@ -78,72 +89,74 @@ fun openEntry(vm: MainViewModel, context: android.content.Context, e: Entry, sib
     }
 }
 
+/** Écran où l'on peut choisir des fichiers : pendant une sélection, les actions courantes sont en bas. */
+@Composable
+fun Selectable(vm: MainViewModel, entries: List<Entry>, showDialog: (DialogState) -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val context = LocalContext.current
+    val selection by vm.selection.collectAsState()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize(), content = content)
+        // Choix de fichiers pour une autre appli : seulement « Choisir », en haut
+        if (selection.isEmpty() || vm.pickMode != null) return@Box
+        val files = remember(selection) { selection.map { File(it) } }
+        val noFolder = noFolder(entries, selection)
+        ActionBar(listOfNotNull(
+            if (noFolder) MenuItem("Partager", Icons.Rounded.Share) { Opener.share(context, files) } else null,
+            MenuItem("Copier", Icons.Rounded.ContentCopy) { vm.copy(cut = false); Operations.post(Message("Va dans le dossier voulu, puis « Coller ici »")) },
+            MenuItem("Déplacer", Icons.AutoMirrored.Rounded.DriveFileMove) { vm.copy(cut = true); Operations.post(Message("Va dans le dossier voulu, puis « Déplacer ici »")) },
+            MenuItem("Supprimer", Icons.Rounded.Delete, danger = true) { showDialog(DialogState.Delete(files)) },
+        ), Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** Aucun dossier choisi ? Connu de la liste affichée : pas une lecture du disque par fichier à chaque affichage. */
+@Composable
+private fun noFolder(entries: List<Entry>, selection: Set<String>): Boolean {
+    val folders = remember(entries) { entries.filter { it.isDir }.mapTo(HashSet()) { it.path } }
+    return remember(selection, folders) { selection.none { it in folders } }
+}
+
 /**
- * Barre de sélection : nombre d'éléments, partager, copier, couper, supprimer, et le reste dans « ⋮ ».
+ * Barre du haut pendant une sélection : nombre d'éléments, et dans « ••• » ce qui n'est pas dans la barre du bas.
  * [entries] : les éléments affichés (pour « Tout sélectionner »).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionBar(vm: MainViewModel, entries: List<Entry>, showDialog: (DialogState) -> Unit, onVault: (List<File>) -> Unit) {
     val context = LocalContext.current
     val selection by vm.selection.collectAsState()
     val files = remember(selection) { selection.map { File(it) } }
-    // Connu de la liste affichée : pas une lecture du disque par fichier à chaque affichage
-    val folders = remember(entries) { entries.filter { it.isDir }.mapTo(HashSet()) { it.path } }
-    val noFolder = remember(selection, folders) { selection.none { it in folders } }
+    val noFolder = noFolder(entries, selection)
     val single = files.singleOrNull()
     val favorites by vm.store.favorites.collectAsState()
-    var menu by remember { mutableStateOf(false) }
-    // Choix de fichiers pour une autre appli : seulement « Choisir »
-    if (vm.pickMode != null) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-            navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Annuler la sélection") } },
-            title = { Text("${selection.size}") },
-            actions = { androidx.compose.material3.TextButton(onClick = { vm.onPicked?.invoke(files.filter { it.isFile }) }, enabled = files.any { it.isFile }) { Text("Choisir") } },
-        )
-        return
-    }
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Annuler la sélection") } },
-        title = { Text("${selection.size}") },
+        title = { Text("${selection.size} sélectionné${if (selection.size > 1) "s" else ""}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         actions = {
-            if (noFolder) IconButton(onClick = { Opener.share(context, files) }) { Icon(Icons.Rounded.Share, "Partager") }
-            IconButton(onClick = { vm.copy(cut = false); Toast.makeText(context, "Va dans le dossier voulu, puis « Coller »", Toast.LENGTH_SHORT).show() }) {
-                Icon(Icons.Rounded.ContentCopy, "Copier")
-            }
-            IconButton(onClick = { vm.copy(cut = true); Toast.makeText(context, "Va dans le dossier voulu, puis « Déplacer ici »", Toast.LENGTH_SHORT).show() }) {
-                Icon(Icons.AutoMirrored.Rounded.DriveFileMove, "Déplacer")
-            }
-            IconButton(onClick = { showDialog(DialogState.Delete(files)) }) { Icon(Icons.Rounded.Delete, "Supprimer") }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Plus") }
-                DropdownMenu(menu, { menu = false }) {
-                    fun item(label: String, action: () -> Unit) = @Composable { DropdownMenuItem({ Text(label) }, { menu = false; action() }) }
-                    item("Tout sélectionner") { vm.selectAll(entries.map { it.path }) }()
-                    if (single != null) item("Renommer") { showDialog(DialogState.Rename(single)) }()
-                    if (files.size > 1) item("Renommer en série") { showDialog(DialogState.BatchRename(files)) }()
-                    if (single != null && single.isFile) item("Ouvrir avec…") {
-                        if (!Opener.view(context, single, choose = true)) showDialog(DialogState.NoApp(single))
-                    }()
-                    item("Compresser (zip)") { showDialog(DialogState.Compress(files, files.first().parentFile!!)) }()
-                    if (single != null && Archives.supported(single)) item("Extraire ici") {
-                        vm.clearSelection()
-                        Operations.start(context, Op.Extract(single, Fs.uniqueTarget(single.parentFile!!, Archives.baseName(single), true)))
-                    }()
-                    if (single != null) item(if (single.path in favorites) "Retirer des favoris" else "Ajouter aux favoris") {
-                        vm.store.toggleFavorite(single.path); vm.clearSelection()
-                    }()
-                    if (single != null && single.isDirectory) item("Raccourci sur l'écran d'accueil") {
-                        if (!Opener.pinFolder(context, single)) Toast.makeText(context, "Ton écran d'accueil ne le permet pas", Toast.LENGTH_SHORT).show()
-                        vm.clearSelection()
-                    }()
-                    if (noFolder) item("Mettre au coffre-fort") { onVault(files) }()
-                    item("Supprimer définitivement") { showDialog(DialogState.Delete(files, permanently = true)) }()
-                    item("Propriétés") { showDialog(DialogState.Properties(files)) }()
-                }
-            }
+            // Choix de fichiers pour une autre appli : seulement « Choisir »
+            if (vm.pickMode != null) TextButton(onClick = { vm.onPicked?.invoke(files.filter { it.isFile }) }, enabled = files.any { it.isFile }) { Text("Choisir") }
+            else MoreMenu(listOfNotNull(
+                MenuItem("Tout sélectionner", Icons.Rounded.DoneAll) { vm.selectAll(entries.map { it.path }) },
+                if (single != null) MenuItem("Renommer", Icons.Rounded.Edit) { showDialog(DialogState.Rename(single)) } else null,
+                if (files.size > 1) MenuItem("Renommer en série", Icons.Rounded.Edit) { showDialog(DialogState.BatchRename(files)) } else null,
+                if (single != null && single.isFile) MenuItem("Ouvrir avec…", Icons.AutoMirrored.Rounded.OpenInNew) {
+                    if (!Opener.view(context, single, choose = true)) showDialog(DialogState.NoApp(single))
+                } else null,
+                MenuItem("Compresser (zip)", Icons.Rounded.FolderZip) { showDialog(DialogState.Compress(files, files.first().parentFile!!)) },
+                if (single != null && Archives.supported(single)) MenuItem("Extraire ici", Icons.Rounded.Unarchive) {
+                    vm.clearSelection()
+                    Operations.start(context, Op.Extract(single, Fs.uniqueTarget(single.parentFile!!, Archives.baseName(single), true)))
+                } else null,
+                if (single != null) MenuItem(if (single.path in favorites) "Retirer des favoris" else "Ajouter aux favoris", if (single.path in favorites) Icons.Rounded.Star else Icons.Rounded.StarBorder) {
+                    vm.store.toggleFavorite(single.path); vm.clearSelection()
+                } else null,
+                if (single != null && single.isDirectory) MenuItem("Raccourci sur l'écran d'accueil", Icons.Rounded.AddToHomeScreen) {
+                    if (!Opener.pinFolder(context, single)) Toast.makeText(context, "Ton écran d'accueil ne le permet pas", Toast.LENGTH_SHORT).show()
+                    vm.clearSelection()
+                } else null,
+                if (noFolder) MenuItem("Mettre au coffre-fort", Icons.Rounded.Shield) { onVault(files) } else null,
+                MenuItem("Propriétés", Icons.Rounded.Info) { showDialog(DialogState.Properties(files)) },
+                MenuItem("Supprimer définitivement", Icons.Rounded.DeleteForever, danger = true) { showDialog(DialogState.Delete(files, permanently = true)) },
+            ), "Plus")
         },
     )
 }
