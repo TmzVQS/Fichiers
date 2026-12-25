@@ -64,6 +64,16 @@ class Store(context: Context) {
     val contentPaused: StateFlow<Boolean> = _contentPaused.asStateFlow()
     fun setContentPaused(on: Boolean) { sp.edit { putBoolean("content_paused", on) }; _contentPaused.value = on }
 
+    private val _contentBackground = bool("content_background", true)
+    /** L'analyse continue quand on quitte l'appli, avec une notification qui montre où elle en est. */
+    val contentBackground: StateFlow<Boolean> = _contentBackground.asStateFlow()
+    fun setContentBackground(on: Boolean) { sp.edit { putBoolean("content_background", on) }; _contentBackground.value = on }
+
+    /** Il reste des fichiers à lire (vrai tant que la première analyse n'est pas allée au bout). */
+    var contentUnfinished: Boolean
+        get() = sp.getBoolean("content_unfinished", true)
+        set(v) { if (v != contentUnfinished) sp.edit { putBoolean("content_unfinished", v) } }
+
     private val _contentFolders = MutableStateFlow(if (sp.contains("content_folders")) readList("content_folders")
         else listOf("Documents", "Download", "DCIM", "Pictures").map { java.io.File(Volumes.internalRoot, it).path })
     /** Dossiers analysés (chemins). */

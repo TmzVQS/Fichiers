@@ -51,11 +51,17 @@ class FichiersApp : Application(), SingletonImageLoader.Factory {
         })
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL_OPERATIONS, getString(R.string.channel_operations), NotificationManager.IMPORTANCE_LOW))
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(CHANNEL_CONTENT, getString(R.string.channel_content), NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Avancement de l'analyse quand Fichiers est fermé"
+                setShowBadge(false)
+            })
         // Corbeille : ce qui y est depuis plus de 30 jours part pour de bon
         scope.launch { runCatching { Volumes.purgeTrash(this@FichiersApp) } }
     }
 
     companion object {
         const val CHANNEL_OPERATIONS = "operations"
+        const val CHANNEL_CONTENT = "analyse"
     }
 }

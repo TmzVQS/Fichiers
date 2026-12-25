@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.CancellationSignal
 import android.os.PowerManager
+import android.os.SystemClock
 import app.fichiers.FichiersApp
 import app.fichiers.data.Volumes
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,8 @@ import java.io.File
 
 /**
  * Recherche dans le contenu des documents (facultative, éteinte au départ) : tient l'index à jour quand Fichiers est
- * ouvert ou que le téléphone est en charge, jamais autrement. Chaque fichier lu est enregistré aussitôt : une coupure
+ * ouvert ou que le téléphone est en charge. Commencée appli ouverte, l'analyse continue quand on la quitte si
+ * « Continuer appli fermée » est allumé ([IndexService], avec sa notification). Chaque fichier lu est enregistré aussitôt : une coupure
  * ne fait rien perdre, on reprend au suivant.
  */
 class ContentSearch(private val app: FichiersApp) {
@@ -53,6 +55,10 @@ class ContentSearch(private val app: FichiersApp) {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    private val _background = MutableStateFlow(false)
+    /** L'analyse en cours a le droit de continuer appli fermée : [IndexService] tient tant que c'est vrai. */
+    val background: StateFlow<Boolean> = _background.asStateFlow()
+
     @Volatile private var visible = false
     @Volatile private var job: ReadJob? = null
     private var work: Job? = null
@@ -68,6 +74,12 @@ class ContentSearch(private val app: FichiersApp) {
 
     fun setOn(on: Boolean) { store.setContentOn(on); if (on) store.setContentPaused(false); settingsChanged() }
     fun setPaused(paused: Boolean) { store.setContentPaused(paused); settingsChanged() }
+
+    /** Continuer quand on quitte l'appli. Éteint pendant une analyse : elle continue, mais s'arrêtera avec l'appli. */
+    fun setBackground(on: Boolean) {
+        store.setContentBackground(on)
+        if (!on) _background.value = false else if (_status.value.running) keepGoing()
+    }
 
     fun setFolders(folders: List<String>) {
         store.setContentFolders(folders)
@@ -85,6 +97,7 @@ class ContentSearch(private val app: FichiersApp) {
             // L'analyse en cours s'arrête d'abord : elle ne doit rien réécrire après
             before?.join()
             index.erase()
+            store.contentUnfinished = true
             _status.value = Status(indexed = 0)
         }
     }
@@ -93,11 +106,41 @@ class ContentSearch(private val app: FichiersApp) {
 
     // ------------------------------------------------------------------ Quand travailler
 
-    fun onAppVisible() { visible = true; start(now = false) }
+    fun onAppVisible() {
+        visible = true
+        // Analyse commencée en charge, appli fermée : elle pourra continuer une fois débranché
+        if (_status.value.running) keepGoing()
+        start(now = false)
+    }
 
     fun onAppHidden() {
         visible = false
+        if (job == null && !_background.value) stop()
+        schedule()
+    }
+
+    /** L'analyse continuera appli fermée. Seulement appli visible : Android refuse de démarrer ce service depuis l'arrière-plan. */
+    private fun keepGoing() {
+        if (!active || !visible || !store.contentBackground.value || _background.value || sparing()) return
+        _background.value = true
+        // Refusé (appli quittée à l'instant) : comme avant, elle s'arrête avec l'appli
+        if (runCatching { app.startForegroundService(Intent(app, IndexService::class.java)) }.isFailure) {
+            _background.value = false
+            if (!visible && job == null) stop()
+        }
+    }
+
+    /** « Arrêter » dans la notification : reprendra à la prochaine ouverture, ou en charge. */
+    internal fun stopBackground() {
+        _background.value = false
         if (job == null) stop()
+        schedule()
+    }
+
+    /** Temps accordé par Android écoulé (6 h par jour) : comme si l'option était éteinte, jusqu'à la prochaine analyse. */
+    internal fun backgroundTimedOut() {
+        _background.value = false
+        if (!visible && job == null) stop()
         schedule()
     }
 
@@ -109,7 +152,7 @@ class ContentSearch(private val app: FichiersApp) {
         return true
     }
 
-    internal fun onUnplugged() { job = null; if (!visible) stop() }
+    internal fun onUnplugged() { job = null; if (!visible && !_background.value) stop() }
 
     /** Rendez-vous donnés à Android : seulement en charge. */
     private fun schedule() {
@@ -143,23 +186,27 @@ class ContentSearch(private val app: FichiersApp) {
     @Synchronized
     private fun start(now: Boolean) {
         // Appli fermée, téléphone débranché : au prochain retour, sans attendre
-        if (!visible && job == null) { if (now) lastPass = 0; return }
+        if (!visible && job == null && !_background.value) { if (now) lastPass = 0; return }
         if (work?.isActive == true) { again = true; return }
         // Retours rapprochés dans l'appli : pas un parcours des dossiers à chaque fois
         if (!now && System.currentTimeMillis() - lastPass < 2 * 60_000) return
         val before = last
         work = app.scope.launch(Dispatchers.IO) {
             before?.join()
+            // Première analyse, ou interrompue : il y a du travail, on peut quitter l'appli tout de suite
+            if (store.contentUnfinished) keepGoing()
             if (!now) delay(1500)
             try {
                 do { again = false; pass() } while (!finished())
-                lastPass = System.currentTimeMillis()
+                // Arrêtée pour batterie faible : reprend dès la prochaine ouverture, sans délai
+                lastPass = if (_status.value.lowBattery) 0 else System.currentTimeMillis()
                 job?.let { it.done(); job = null }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { job?.let { it.done(); job = null } } // disque plein… : on réessaiera
             finally {
                 reader.close()
                 _status.value = _status.value.copy(running = false, current = null)
+                _background.value = false
             }
         }.also { last = it }
     }
@@ -198,6 +245,7 @@ class ContentSearch(private val app: FichiersApp) {
         }
         context.ensureActive()
         _status.value = _status.value.copy(running = todo.isNotEmpty(), done = 0, total = todo.size, lowBattery = false)
+        if (todo.isNotEmpty()) { store.contentUnfinished = true; keepGoing() }
         var counted = System.currentTimeMillis()
         for ((i, f) in todo.withIndex()) {
             context.ensureActive()
@@ -206,6 +254,7 @@ class ContentSearch(private val app: FichiersApp) {
             val tries = known[f.path]?.takeIf { it.size == f.size && it.modified == f.modified }?.tries ?: 0
             // Déplacé ou supprimé depuis le début du tour
             if (!File(f.path).exists()) continue
+            val began = SystemClock.elapsedRealtime()
             val r = reader.read(File(f.path))
             context.ensureActive()
             when (r) {
@@ -215,10 +264,23 @@ class ContentSearch(private val app: FichiersApp) {
                 ReaderClient.Result.NoReader -> { _status.value = _status.value.copy(running = false, current = null); return }
             }
             System.currentTimeMillis().let { if (it - counted > 3000) { counted = it; refresh() } }
+            breathe(SystemClock.elapsedRealtime() - began)
         }
         _status.value = _status.value.copy(running = false, done = todo.size, current = null)
+        store.contentUnfinished = false
         index.settle()
         refresh()
+    }
+
+    /**
+     * Entre deux fichiers, appli fermée : sur batterie, deux fois plus de repos que de lecture ; téléphone chaud, on
+     * attend qu'il refroidisse. Appli ouverte ou téléphone en charge : à pleine vitesse, comme avant.
+     */
+    private suspend fun breathe(spentMs: Long) {
+        if (visible || job != null) return
+        val power = app.getSystemService(PowerManager::class.java)
+        while (!visible && power != null && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) delay(20_000)
+        if (!visible && app.getSystemService(BatteryManager::class.java)?.isCharging != true) delay((spentMs * 2).coerceAtMost(10_000))
     }
 
     /** Relit le nombre de fichiers et la taille de l'index. */

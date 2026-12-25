@@ -101,6 +101,7 @@ fun ContentSearchScreen(vm: MainViewModel) {
     val context = LocalContext.current
     val on by vm.store.contentOn.collectAsState()
     val paused by vm.store.contentPaused.collectAsState()
+    val background by vm.store.contentBackground.collectAsState()
     val chosen by vm.store.contentFolders.collectAsState()
     val s by vm.content.status.collectAsState()
     var erase by remember { mutableStateOf(false) }
@@ -115,13 +116,15 @@ fun ContentSearchScreen(vm: MainViewModel) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = LocalBottomPad.current)) {
             item {
                 Spacer(Modifier.height(8.dp))
-                MenuCard(inset = 16.dp) { SwitchRow("Chercher dans le contenu", "Tape « facture EDF » : le document sort, même s'il s'appelle IMG_2031.jpg", on) { vm.content.setOn(it) } }
+                MenuCard(inset = 16.dp) { SwitchRow("Chercher dans le contenu", "Tape « facture EDF » : le document sort, même s'il s'appelle IMG_2031.jpg", on) { vm.content.setOn(it) }
+                    if (on) SwitchRow("Continuer appli fermée", "Notification discrète, sans son, avec l'avancement", background) { vm.content.setBackground(it) } }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "Fichiers lit le texte des PDF, des documents (Word, LibreOffice, tableurs, texte) et ce qui est écrit sur les scans, photos et captures d'écran.",
                         "Tout se fait sur ce téléphone, rien n'est envoyé. Le texte lu est gardé dans la mémoire privée de l'appli, jamais dans les sauvegardes.",
                         "Le coffre-fort, la corbeille, les fichiers cachés et les dossiers masqués aux galeries (.nomedia) ne sont jamais lus.",
-                        "L'analyse avance quand Fichiers est ouvert, ou en charge. La première fois peut être longue s'il y a beaucoup de photos.",
+                        (if (background) "L'analyse commence quand Fichiers est ouvert et continue quand tu le quittes, à un rythme ménagé (pause si le téléphone chauffe, arrêt si la batterie est faible). Elle avance aussi en charge."
+                        else "L'analyse avance quand Fichiers est ouvert, ou en charge.") + " La première fois peut être longue s'il y a beaucoup de photos.",
                     ).forEach { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = c.onSurfaceVariant) }
                 }
             }

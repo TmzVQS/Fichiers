@@ -8,7 +8,7 @@
     <!-- Internet : uniquement pour vérifier et télécharger les mises à jour de Fichiers (GitHub) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Progression des longues copies, même appli fermée -->
+    <!-- Progression des longues copies et de l'analyse des documents, même appli fermée -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -72,6 +72,12 @@
 
         <service
             android:name=".service.OperationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Analyse des documents qui continue appli fermée, avec sa notification -->
+        <service
+            android:name=".content.IndexService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
