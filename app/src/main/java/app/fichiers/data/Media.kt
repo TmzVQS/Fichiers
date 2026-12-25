@@ -28,7 +28,7 @@ enum class Category(val label: String, val kind: Kind) {
     DOCUMENTS("Documents", Kind.DOCUMENT),
     DOWNLOADS("Téléchargés", Kind.FOLDER),
     ARCHIVES("Archives", Kind.ARCHIVE),
-    APKS("Applications", Kind.APK),
+    APKS("Fichiers APK", Kind.APK),
 }
 
 /**
@@ -79,12 +79,16 @@ object Media {
         return out
     }
 
-    fun category(context: Context, c: Category): List<Entry> = when (c) {
+    /**
+     * Fichiers d'une catégorie. [first] reçoit la liste de l'index tout de suite : vérifier que des milliers de fichiers
+     * existent encore prend plusieurs secondes sur le téléphone.
+     */
+    fun category(context: Context, c: Category, first: (List<Entry>) -> Unit = {}): List<Entry> = when (c) {
         Category.DOWNLOADS -> {
             val dir = File(Volumes.internalRoot, "Download")
             Fs.list(dir, false).map { Entry.of(it) }.sortedByDescending { it.modified }
         }
-        else -> query(context, selection(c)!!).filter { it.file.exists() }
+        else -> query(context, selection(c)!!).also(first).filter { it.file.exists() }
     }
 
     /** (nombre, taille totale) d'une catégorie. */

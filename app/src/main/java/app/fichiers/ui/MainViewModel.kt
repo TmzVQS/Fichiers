@@ -348,7 +348,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         categoryJob?.cancel()
         categoryJob = viewModelScope.launch(Dispatchers.IO) {
             delay(30)
-            val list = Media.category(app, c)
+            val list = Media.category(app, c) { quick ->
+                // Déjà affichée : on attend la liste vérifiée, sans clignoter
+                if (isActive && _category.value[c] == null) _category.value = _category.value + (c to quick)
+            }
             ensureActive()
             _category.value = _category.value + (c to list)
         }
