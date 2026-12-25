@@ -401,6 +401,56 @@ class CoreTest {
         assertEquals("pre-abc-suf.txt", BatchRename.newName(File("abc.txt"), RenameRule.Affix("pre-", "-suf"), 0))
     }
 
+    /** Le stockage d'Android ne distingue pas majuscules et minuscules : deux noms qui n'en diffèrent que par là s'écraseraient. */
+    @Test fun batchRenameNeverOverwrites() {
+        val a = file("r/Plage1.txt", "A"); val b = file("r/plage11.txt", "B")
+        val rule = RenameRule.Replace("1", "")
+        assertTrue(BatchRename.preview(listOf(a, b), rule).all { it.third != null })
+        try { BatchRename.apply(listOf(a, b), rule); fail() } catch (e: IOException) { }
+        assertEquals(listOf("A", "B"), listOf(a.readText(), b.readText()))
+        // Changer seulement la casse reste permis
+        assertNull(BatchRename.preview(listOf(a), RenameRule.Case(upper = true)).single().third)
+        assertEquals("A", BatchRename.apply(listOf(a), RenameRule.Case(upper = true)).single().readText())
+        assertTrue("PLAGE1.txt" in File(root, "r").list()!!)
+    }
+
+    /** « Remplacer pour les suivants » ne doit jamais effacer un dossier entier sans le demander. */
+    @Test fun replaceForAllStillAsksBeforeErasingFolder() = runBlocking {
+        val f = file("s/a.txt", "a"); val g = file("s/b", "b")
+        file("d/a.txt", "ancien"); file("d/b/important.txt", "à garder")
+        val asked = mutableListOf<Boolean>()
+        val r = Transfer(onConflict = { c -> asked += c.mixed; (if (c.mixed) ConflictChoice.SKIP else ConflictChoice.REPLACE) to true })
+            .run(listOf(f, g), File(root, "d"), move = true)
+        assertEquals(listOf(false, true), asked)
+        assertEquals("à garder", File(root, "d/b/important.txt").readText())
+        assertEquals("a", File(root, "d/a.txt").readText())
+        assertTrue(g.exists())
+        assertEquals(1, r.skippedTop)
+        assertEquals(listOf(f to File(root, "d/a.txt")), r.moved)
+    }
+
+    /** Un sous-élément ignoré dans une fusion : le dossier compte quand même comme déplacé. */
+    @Test fun mergeCountsTopLevelOnly() = runBlocking {
+        file("a/1.txt", "un"); file("a/2.txt", "neuf"); file("dest/a/2.txt", "ancien")
+        val r = Transfer(onConflict = { c -> (if (c.bothFolders) ConflictChoice.MERGE else ConflictChoice.SKIP) to false })
+            .run(listOf(File(root, "a")), File(root, "dest"), move = true)
+        assertEquals(1, r.skipped); assertEquals(0, r.skippedTop)
+        assertEquals("neuf", File(root, "a/2.txt").readText())
+        assertEquals("ancien", File(root, "dest/a/2.txt").readText())
+        assertTrue(r.moved.isEmpty())
+    }
+
+    @Test fun sevenZWithPassword() {
+        val sz = File(System.getenv("DEMO_7Z") ?: File(root, "p.7z").path)
+        SevenZOutputFile(sz, "test-4821".toCharArray()).use { z ->
+            z.putArchiveEntry(SevenZArchiveEntry().apply { name = "Secret/demo.txt"; size = 7 }); z.write("inventé".toByteArray(Charsets.ISO_8859_1)); z.closeArchiveEntry()
+        }
+        fun out(pwd: String?) = Archives.extract(sz, File(root, "sortie"), pwd)
+        try { out(null); fail() } catch (e: PasswordNeededException) { assertFalse(e.wrong) }
+        try { out("faux"); fail() } catch (e: PasswordNeededException) { assertTrue(e.wrong) }
+        assertEquals("inventé", out("test-4821").single().readText(Charsets.ISO_8859_1))
+    }
+
     @Test fun passwordExceptionMessages() {
         assertEquals("Mot de passe incorrect", PasswordNeededException(true).message)
     }

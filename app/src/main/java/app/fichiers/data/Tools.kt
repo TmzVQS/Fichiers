@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.Locale
 
 /** Recherche de doublons : même taille, puis même empreinte partielle, puis même SHA-256 complet. */
 object Duplicates {
@@ -138,12 +139,14 @@ object BatchRename {
     /** Aperçu : (fichier, nouveau nom, problème éventuel). */
     fun preview(files: List<File>, rule: RenameRule): List<Triple<File, String, String?>> {
         val names = files.mapIndexed { i, f -> f to newName(f, rule, i) }
-        val count = names.groupingBy { (f, n) -> f.parent to n }.eachCount()
-        val leaving = files.mapTo(HashSet()) { it.path }
+        // Le stockage d'Android ne distingue pas majuscules et minuscules : « Plage.jpg » et « plage.jpg » sont le même fichier
+        fun key(s: String) = s.lowercase(Locale.ROOT)
+        val count = names.groupingBy { (f, n) -> f.parent to key(n) }.eachCount()
+        val leaving = files.mapTo(HashSet()) { key(it.path) }
         return names.map { (f, n) ->
             val problem = Fs.nameError(n)
-                ?: if ((count[f.parent to n] ?: 0) > 1) "Deux fichiers auraient le même nom" else null
-                ?: File(f.parentFile, n).let { t -> if (t.name != f.name && t.exists() && t.path !in leaving) "« $n » existe déjà" else null }
+                ?: if ((count[f.parent to key(n)] ?: 0) > 1) "Deux fichiers auraient le même nom" else null
+                ?: File(f.parentFile, n).let { t -> if (t.name != f.name && t.exists() && key(t.path) !in leaving) "« $n » existe déjà" else null }
             Triple(f, n, problem)
         }
     }
@@ -165,9 +168,11 @@ object BatchRename {
         val done = mutableListOf<File>()
         moves.forEachIndexed { i, (f, n, _) ->
             val target = File(f.parentFile, n)
-            if (!temps[i].renameTo(target)) {
-                // Échec : ceux qui n'ont pas encore leur nouveau nom retrouvent l'ancien
-                for (j in i until moves.size) temps[j].renameTo(moves[j].first)
+            // Renommer sur un fichier existant l'effacerait
+            if (target.exists() || !temps[i].renameTo(target)) {
+                // Échec : tous retrouvent leur ancien nom (en repassant par le provisoire, pour les échanges A↔B)
+                for (j in 0 until i) done[j].renameTo(temps[j])
+                for (j in moves.indices) if (!moves[j].first.exists()) temps[j].renameTo(moves[j].first)
                 throw IOException("impossible de renommer ${f.name}")
             }
             done += target

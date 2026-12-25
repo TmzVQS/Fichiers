@@ -148,7 +148,7 @@ fun TextEditorScreen(vm: MainViewModel, path: String) {
                 if (!charset.newEncoder().canEncode(text)) charset = Charsets.UTF_8
                 val tmp = File(file.parentFile, ".${file.name}.enregistrement")
                 runCatching {
-                    tmp.writeText(text, charset)
+                    tmp.outputStream().use { it.write(text.toByteArray(charset)); it.fd.sync() }
                     if (!tmp.renameTo(file)) { file.writeText(text, charset); tmp.delete() }
                 }.onFailure { tmp.delete() }.isSuccess
             }

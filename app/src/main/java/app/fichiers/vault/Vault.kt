@@ -389,6 +389,8 @@ class Vault(private val context: Context) {
     /** Supprime le coffre et tout son contenu (code oublié). */
     fun destroy() {
         lockNow()
+        // Un ajout en cours s'arrête là, et garde ses originaux : avec cette clé, plus personne ne pourrait les relire
+        synchronized(this) { wipe() }
         disableBiometric()
         dir.deleteRecursively()
         clearOpened()
@@ -421,7 +423,8 @@ class Vault(private val context: Context) {
     private fun writeKeys(o: JSONObject) {
         dir.mkdirs()
         val tmp = File(dir, "keys.tmp")
-        tmp.writeText(o.toString())
+        // Vraiment écrit avant l'échange : sans ce fichier, tout le coffre est perdu
+        tmp.outputStream().use { it.write(o.toString().toByteArray()); it.fd.sync() }
         if (!tmp.renameTo(keysFile)) { keysFile.delete(); tmp.renameTo(keysFile) }
     }
 

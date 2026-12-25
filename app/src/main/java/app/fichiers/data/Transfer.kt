@@ -12,6 +12,8 @@ enum class ConflictChoice { REPLACE, KEEP_BOTH, SKIP, MERGE }
 /** [target] existe déjà ; [bothFolders] : les deux sont des dossiers (on propose alors « Fusionner »). */
 data class Conflict(val source: File, val target: File) {
     val bothFolders: Boolean get() = source.isDirectory && target.isDirectory
+    /** Un fichier et un dossier du même nom : remplacer efface tout le dossier. */
+    val mixed: Boolean get() = source.isDirectory != target.isDirectory
 }
 
 data class Progress(
@@ -34,6 +36,10 @@ data class TransferResult(
     val removed: List<File>,
     val skipped: Int,
     val errors: List<String>,
+    /** Parmi les éléments demandés, ceux laissés à leur place ([skipped] compte aussi ceux des sous-dossiers). */
+    val skippedTop: Int = 0,
+    /** Déplacements vraiment faits : ancien et nouvel emplacement. */
+    val moved: List<Pair<File, File>> = emptyList(),
 )
 
 /**
@@ -54,6 +60,8 @@ class Transfer(
     private val removed = mutableListOf<File>()
     private val errors = mutableListOf<String>()
     private var skipped = 0
+    private var skippedTop = 0
+    private val moved = mutableListOf<Pair<File, File>>()
 
     suspend fun run(sources: List<File>, destDir: File, move: Boolean): TransferResult {
         val job = currentCoroutineContext()[Job]
@@ -69,9 +77,10 @@ class Transfer(
                 errors += "${src.name} : impossible de le mettre dans lui-même"
                 continue
             }
-            if (move && src.parentFile?.canonicalPath == destDir.canonicalPath) { skipped++; doneItems++; continue }
+            if (move && src.parentFile?.canonicalPath == destDir.canonicalPath) { skipped++; skippedTop++; doneItems++; continue }
             try {
-                item(src, File(destDir, src.name), move, cancelled, top = true)
+                val at = item(src, File(destDir, src.name), move, cancelled, top = true)
+                if (at == null) skippedTop++ else if (move && !src.exists()) moved += src to at
             } catch (e: Fs.CancelledException) {
                 throw kotlinx.coroutines.CancellationException("Annulé")
             } catch (e: IOException) {
@@ -80,25 +89,26 @@ class Transfer(
             doneItems++
             report(src.name)
         }
-        return TransferResult(created.toList(), removed.toList(), skipped, errors.toList())
+        return TransferResult(created.toList(), removed.toList(), skipped, errors.toList(), skippedTop, moved.toList())
     }
 
     private fun report(current: String) = onProgress(Progress(doneBytes, totalBytes, doneItems, totalItems, current))
 
-    private suspend fun item(src: File, wanted: File, move: Boolean, cancelled: () -> Boolean, top: Boolean) {
+    /** Renvoie l'emplacement d'arrivée (null : ignoré). */
+    private suspend fun item(src: File, wanted: File, move: Boolean, cancelled: () -> Boolean, top: Boolean): File? {
         currentCoroutineContext().ensureActive()
         var target = wanted
         if (target.exists() || Fs.isSymlink(target)) {
             // Copier un élément dans son propre dossier : on crée « nom (1) » sans rien demander
             val choice = if (!move && top && target.canonicalPath == src.canonicalPath) ConflictChoice.KEEP_BOTH else choose(Conflict(src, target))
             when (choice) {
-                ConflictChoice.SKIP -> { skipped++; doneBytes += Fs.size(src); report(src.name); return }
+                ConflictChoice.SKIP -> { skipped++; doneBytes += Fs.size(src); report(src.name); return null }
                 ConflictChoice.KEEP_BOTH -> target = Fs.uniqueTarget(target.parentFile!!, target.name, src.isDirectory)
-                ConflictChoice.MERGE -> if (src.isDirectory && target.isDirectory) { mergeInto(src, target, move, cancelled); return }
+                ConflictChoice.MERGE -> if (src.isDirectory && target.isDirectory) { mergeInto(src, target, move, cancelled); return target }
                     else if (!Fs.deleteRecursive(target)) throw IOException("impossible de remplacer ${target.name}")
                 ConflictChoice.REPLACE -> if (!src.isDirectory && !target.isDirectory) {
-                    replaceFile(src, target, move, cancelled); return
-                } else { replaceOther(src, target, move, cancelled); return }
+                    replaceFile(src, target, move, cancelled); return target
+                } else { replaceOther(src, target, move, cancelled); return target }
             }
         }
         if (move && src.renameTo(target)) {
@@ -106,7 +116,7 @@ class Transfer(
             created += target
             removed += src
             report(src.name)
-            return
+            return target
         }
         if (src.isDirectory) {
             if (!target.mkdirs() && !target.isDirectory) throw IOException("impossible de créer ${target.name}")
@@ -117,6 +127,7 @@ class Transfer(
             created += target
             if (move) { if (src.delete()) removed += src else errors += "${src.name} : copié, mais l'original n'a pas pu être supprimé" }
         }
+        return target
     }
 
     /** Verse le contenu de [src] dans le dossier existant [target] ; supprime [src] s'il a été vidé (déplacement). */
@@ -130,7 +141,7 @@ class Transfer(
     /** Remplace un fichier sans jamais perdre l'ancien si la copie échoue (copie à côté, puis échange). */
     private fun replaceFile(src: File, target: File, move: Boolean, cancelled: () -> Boolean) {
         if (move) {
-            val backup = File(target.parentFile, ".${target.name}.ancien")
+            val backup = Fs.uniqueTarget(target.parentFile!!, ".${target.name}.ancien", true)
             if (target.renameTo(backup)) {
                 if (src.renameTo(target)) {
                     backup.delete(); doneBytes += target.length(); created += target; removed += src; report(src.name); return
@@ -138,11 +149,11 @@ class Transfer(
                 backup.renameTo(target) // renommage impossible (autre stockage) : on remet l'ancien et on copie
             }
         }
-        val tmp = File(target.parentFile, ".${target.name}.partiel")
+        val tmp = Fs.uniqueTarget(target.parentFile!!, ".${target.name}.partiel", true)
         Fs.copyFile(src, tmp, { doneBytes += it; report(src.name) }, cancelled)
         if (!target.delete() || !tmp.renameTo(target)) { tmp.delete(); throw IOException("impossible de remplacer ${target.name}") }
         created += target
-        if (move) { if (src.delete()) removed += src }
+        if (move) { if (src.delete()) removed += src else errors += "${src.name} : copié, mais l'original n'a pas pu être supprimé" }
     }
 
     /**
@@ -165,6 +176,8 @@ class Transfer(
     }
 
     private suspend fun choose(c: Conflict): ConflictChoice {
+        // Remplacer un dossier par un fichier (ou l'inverse) : toujours demandé, jamais entraîné par « pour les suivants »
+        if (c.mixed) return onConflict(c).first
         val remembered = if (c.bothFolders) folderChoice else fileChoice
         if (remembered != null) return remembered
         val (choice, forAll) = onConflict(c)

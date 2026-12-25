@@ -139,8 +139,11 @@ object Archives {
                         val e = z.nextEntry ?: break
                         write(e.name, e.isDirectory, runCatching { e.lastModifiedDate.time }.getOrDefault(0)) { z.getInputStream(e) }
                     }
+                } catch (e: org.apache.commons.compress.PasswordRequiredException) {
+                    // Noms lisibles, contenu chiffré : le mot de passe n'est réclamé qu'ici
+                    throw PasswordNeededException(wrong = password != null)
                 } catch (e: IOException) {
-                    if (password != null && e !is Fs.CancelledException && e.message.orEmpty().contains("checksum", ignoreCase = true)) throw PasswordNeededException(wrong = true)
+                    if (password != null && e !is Fs.CancelledException && (e is org.tukaani.xz.XZIOException || e.message.orEmpty().contains("checksum", ignoreCase = true))) throw PasswordNeededException(wrong = true)
                     throw e
                 }
             }

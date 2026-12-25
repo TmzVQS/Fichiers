@@ -227,7 +227,7 @@ private fun VaultLocked(vault: Vault) {
                     OutlinedTextField(confirm, { confirm = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                 }
             },
-            confirmButton = { TextButton(onClick = { forgot = false; vault.destroy() }, enabled = confirm.trim().equals("SUPPRIMER", ignoreCase = true)) { Text("Supprimer le coffre") } },
+            confirmButton = { CompositionLocalProvider(LocalActions provides Actions.ALERT_DANGER) { TextButton(onClick = { forgot = false; vault.destroy() }, enabled = confirm.trim().equals("SUPPRIMER", ignoreCase = true)) { Text("Supprimer le coffre") } } },
         )
     }
 }

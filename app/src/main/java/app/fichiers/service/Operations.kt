@@ -8,6 +8,7 @@ import app.fichiers.FichiersApp
 import app.fichiers.data.Archives
 import app.fichiers.data.Conflict
 import app.fichiers.data.ConflictChoice
+import app.fichiers.data.EmptyFolders
 import app.fichiers.data.Fs
 import app.fichiers.data.PasswordNeededException
 import app.fichiers.data.Progress
@@ -162,15 +163,15 @@ object Operations {
         when (op) {
             is Op.Copy -> {
                 val r = Transfer(onConflict = ::askConflict, onProgress = { progress(op, it) }).run(op.sources, op.dest, op.move)
-                if (op.move) app.content.moved(op.sources.map { it to File(op.dest, it.name) })
+                if (op.move) app.content.moved(r.moved)
                 scan(app, r.created + r.removed)
                 // Un favori déplacé suit son dossier
-                if (op.move) op.sources.forEach { app.store.replaceFavoritePath(it.path, File(op.dest, it.name).path) }
-                val done = r.created.count { it.parentFile?.canonicalPath == op.dest.canonicalPath }
+                if (op.move) r.moved.forEach { (from, to) -> app.store.replaceFavoritePath(from.path, to.path) }
+                val done = op.sources.size - r.skippedTop
                 _messages.trySend(Message(when {
                     r.errors.isNotEmpty() -> r.errors.first() + if (r.errors.size > 1) " (et ${r.errors.size - 1} autres erreurs)" else ""
                     done == 0 && r.skipped > 0 -> "Rien à faire : " + plural(r.skipped, "élément") + " ignoré" + if (r.skipped > 1) "s" else ""
-                    else -> (if (op.move) "Déplacé" else "Copié") + " : " + plural(op.sources.size - r.skipped, "élément") +
+                    else -> (if (op.move) "Déplacé" else "Copié") + " : " + plural(done, "élément") +
                         if (r.skipped > 0) " (${r.skipped} ignoré${if (r.skipped > 1) "s" else ""})" else ""
                 }))
             }
@@ -231,7 +232,12 @@ object Operations {
                     } catch (e: PasswordNeededException) {
                         password = try { askPassword(op.archive, e.wrong) } catch (c: CancellationException) { null }
                         if (password == null) { if (fresh) Fs.deleteRecursive(op.dest); throw CancellationException() }
-                    } catch (e: Fs.CancelledException) {
+                    } catch (e: IOException) {
+                        if (e !is Fs.CancelledException) {
+                            // Rien n'a pu être extrait : pas de dossier vide laissé là
+                            if (fresh && EmptyFolders.isEmpty(op.dest)) Fs.deleteRecursive(op.dest)
+                            throw e
+                        }
                         // Annulé : pas de dossier à moitié rempli
                         if (fresh) Fs.deleteRecursive(op.dest)
                         throw CancellationException()
@@ -240,14 +246,16 @@ object Operations {
             }
             is Op.Compress -> {
                 val total = op.sources.sumOf { Fs.size(it) }
+                // Le nom a pu être pris pendant l'attente (autre compression) : jamais d'archive écrasée
+                val zip = Fs.uniqueTarget(op.zip.parentFile!!, op.zip.name, false)
                 var written = 0L
                 try {
-                    Archives.compress(op.sources, op.zip, onBytes = { written += it; progress(op, Progress(written, total, 0, 1, op.zip.name)) }, cancelled = cancelled)
+                    Archives.compress(op.sources, zip, onBytes = { written += it; progress(op, Progress(written, total, 0, 1, zip.name)) }, cancelled = cancelled)
                 } catch (e: Fs.CancelledException) {
                     throw CancellationException()
                 }
-                scan(app, listOf(op.zip))
-                _messages.trySend(Message("Archive créée : ${op.zip.name}"))
+                scan(app, listOf(zip))
+                _messages.trySend(Message("Archive créée : ${zip.name}"))
             }
         }
     }

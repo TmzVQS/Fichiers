@@ -253,7 +253,7 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
                     if (tabs) FloatingTabs(tab, behind, Modifier.align(Alignment.BottomCenter).padding(bottom = maxOf(nav, 10.dp)), vm::selectTab)
                     // Coller ici (après « Copier » ou « Déplacer »)
                     if (c != null && pasting) PasteBar(c, Modifier.align(Alignment.BottomCenter), vm::clearClip) { vm.paste(File((current as Screen.Folder).path)) }
-                    if (onPick != null) PickBanner(Modifier.align(Alignment.BottomCenter), onCancelPick)
+                    if (onPick != null) PickBanner(vm.pickMode?.multiple == true, Modifier.align(Alignment.BottomCenter), onCancelPick)
                     // Message, puis opération en cours (à part : sa progression ne redessine pas tout l'écran), au-dessus de la barre du bas
                     val low = tabs || pasting || onPick != null || selection.isNotEmpty() || Immersive.selecting || current is Screen.ImageViewer || current is Screen.CleanList || current is Screen.ArchiveView
                     Column(Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = nav + if (low) 88.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -272,8 +272,8 @@ fun AppRoot(vm: MainViewModel, hasAccess: Boolean, onPick: ((List<File>) -> Unit
         }
     }
     DialogHost(vm, dialog) { dialog = null }
-    conflict?.let { ConflictDialog(it) }
-    password?.let { PasswordDialog(it) }
+    conflict?.let { androidx.compose.runtime.key(it) { ConflictDialog(it) } }
+    password?.let { androidx.compose.runtime.key(it) { PasswordDialog(it) } }
     vaultAsk?.let { files ->
         val unlocked = app.vault.state.collectAsState().value is Vault.State.Unlocked
         Alert(
@@ -364,8 +364,8 @@ private fun RunningCard(modifier: Modifier) {
 }
 
 @Composable
-private fun PickBanner(modifier: Modifier, onCancel: (() -> Unit)?) = BottomCard(modifier) {
-    Text("Choisis un fichier (appui long pour en choisir plusieurs)", Modifier.weight(1f), fontSize = 15.sp, lineHeight = 19.sp)
+private fun PickBanner(multiple: Boolean, modifier: Modifier, onCancel: (() -> Unit)?) = BottomCard(modifier) {
+    Text(if (multiple) "Choisis un fichier (appui long pour en choisir plusieurs)" else "Choisis un fichier", Modifier.weight(1f), fontSize = 15.sp, lineHeight = 19.sp)
     SoftClose("Annuler") { onCancel?.invoke() }
 }
 

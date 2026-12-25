@@ -135,18 +135,18 @@ fun ConflictDialog(prompt: ConflictPrompt) {
     fun answer(choice: ConflictChoice) = prompt.answer.complete(choice to forAll)
     AlertDialog(
         onDismissRequest = { prompt.answer.complete(null) },
-        title = { Text(if (c.bothFolders) "Ce dossier existe déjà" else "Ce fichier existe déjà") },
+        title = { Text(if (c.mixed) "Ce nom est déjà pris" else if (c.bothFolders) "Ce dossier existe déjà" else "Ce fichier existe déjà") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("« ${c.target.name} » existe déjà dans « ${c.target.parentFile?.name} ».")
+                Text("« ${c.target.name} » existe déjà dans « ${c.target.parentFile?.name} »" + (if (!c.mixed) "." else if (c.target.isDirectory) ", et c'est un dossier." else ", et c'est un fichier."))
                 if (!c.bothFolders && c.target.isFile) MenuCard(inset = 16.dp) {
                     InfoLine("Existant", "${Fs.formatSize(c.target.length())}, ${formatDate(c.target.lastModified())}")
                     InfoLine("Nouveau", "${Fs.formatSize(c.source.length())}, ${formatDate(c.source.lastModified())}")
                 }
-                MenuCard(inset = 16.dp) { SwitchRow("Faire de même pour les suivants", null, forAll) { forAll = it } }
+                if (!c.mixed) MenuCard(inset = 16.dp) { SwitchRow("Faire de même pour les suivants", null, forAll) { forAll = it } }
                 MenuCard {
                     if (c.bothFolders) MenuRow(Icons.Rounded.CreateNewFolder, Color(0xFF3557D6), "Fusionner les dossiers") { answer(ConflictChoice.MERGE) }
-                    else MenuRow(Icons.Rounded.SwapHoriz, Color(0xFFC23A2B), "Remplacer") { answer(ConflictChoice.REPLACE) }
+                    else MenuRow(Icons.Rounded.SwapHoriz, Color(0xFFC23A2B), "Remplacer", if (c.mixed && c.target.isDirectory) "Efface le dossier et tout son contenu" else null) { answer(ConflictChoice.REPLACE) }
                     MenuRow(Icons.Rounded.ContentCopy, Color(0xFF3557D6), "Garder les deux") { answer(ConflictChoice.KEEP_BOTH) }
                     MenuRow(Icons.Rounded.SkipNext, Color(0xFF7C7C82), "Ignorer") { answer(ConflictChoice.SKIP) }
                 }
