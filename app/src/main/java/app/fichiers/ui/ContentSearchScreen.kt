@@ -130,7 +130,7 @@ fun ContentSearchScreen(vm: MainViewModel) {
                     if (f is ContentSearch.Fetch.Running) {
                         Text("Téléchargement : ${(f.progress * 100).toInt()} %", fontWeight = FontWeight.SemiBold)
                         LinearProgressIndicator({ f.progress }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                        Text("L'analyse des photos commencera juste après.", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
+                        Text("Tu peux quitter l'appli : il continue, avec une notification. L'analyse des photos commencera juste après.", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
                     } else {
                         Text("Téléchargement interrompu", fontWeight = FontWeight.SemiBold)
                         Text("Vérifie la connexion et la place libre (90 Mo). Il reprendra où il en était.", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)

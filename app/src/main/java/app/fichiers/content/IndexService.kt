@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Garde Fichiers en vie pendant l'analyse des documents quand on quitte l'appli, avec une notification discrète (sans
+ * Garde Fichiers en vie pendant l'analyse des documents, ou le téléchargement qui reconnaît les photos, quand on quitte l'appli, avec une notification discrète (sans
  * son) qui dit où elle en est et permet de l'arrêter. Le travail lui-même reste dans [ContentSearch], qui dit quand ce
  * service est utile ([ContentSearch.background]) ; il s'arrête seul à la fin.
  */
@@ -42,7 +42,7 @@ class IndexService : Service() {
             return START_NOT_STICKY
         }
         // Toujours fait, même si l'analyse vient de finir : Android l'exige après startForegroundService
-        ServiceCompat.startForeground(this, NOTIF_ID, build(content.status.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        ServiceCompat.startForeground(this, NOTIF_ID, build(content.status.value, content.fetch.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         if (!watching) {
             watching = true
             scope.launch {
@@ -53,7 +53,7 @@ class IndexService : Service() {
                 val nm = getSystemService(NotificationManager::class.java)
                 while (true) {
                     delay(2_000)
-                    if (content.background.value) { awake(true); runCatching { nm?.notify(NOTIF_ID, build(content.status.value)) } }
+                    if (content.background.value) { awake(true); runCatching { nm?.notify(NOTIF_ID, build(content.status.value, content.fetch.value)) } }
                 }
             }
         }
@@ -71,15 +71,16 @@ class IndexService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) { content.backgroundTimedOut(); stopSelf() }
 
     /** Jamais le nom d'un fichier : la notification peut se voir écran verrouillé. */
-    private fun build(s: ContentSearch.Status): Notification {
+    private fun build(s: ContentSearch.Status, f: ContentSearch.Fetch): Notification {
+        val download = f as? ContentSearch.Fetch.Running
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 3, Intent(this, IndexService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val known = s.running && s.total > 0
         return NotificationCompat.Builder(this, FichiersApp.CHANNEL_CONTENT)
             .setSmallIcon(R.drawable.ic_stat_folder)
-            .setContentTitle("Analyse des fichiers")
-            .setContentText(if (known) "${s.done} sur ${s.total} fichiers" else "Préparation…")
-            .setProgress(if (known) s.total else 0, if (known) s.done else 0, !known)
+            .setContentTitle(if (download != null) "Reconnaissance des photos" else "Analyse des fichiers")
+            .setContentText(if (download != null) "Téléchargement : ${(download.progress * 100).toInt()} %" else if (known) "${s.done} sur ${s.total} fichiers" else "Préparation…")
+            .setProgress(if (download != null) 100 else if (known) s.total else 0, if (download != null) (download.progress * 100).toInt() else if (known) s.done else 0, download == null && !known)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

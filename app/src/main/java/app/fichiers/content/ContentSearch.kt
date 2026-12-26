@@ -89,13 +89,18 @@ class ContentSearch(private val app: FichiersApp) {
 
     // ------------------------------------------------------------------ Réglages
 
-    fun setOn(on: Boolean) { store.setContentOn(on); if (on) store.setContentPaused(false); settingsChanged() }
+    fun setOn(on: Boolean) {
+        store.setContentOn(on)
+        if (on) { store.setContentPaused(false); fetchModel() }
+        else if (downloading) { fetching?.cancel(); _fetch.value = Fetch.Idle; _background.value = false }
+        settingsChanged()
+    }
     fun setPaused(paused: Boolean) { store.setContentPaused(paused); settingsChanged() }
 
     /** Continuer quand on quitte l'appli. Éteint pendant une analyse : elle continue, mais s'arrêtera avec l'appli. */
     fun setBackground(on: Boolean) {
         store.setContentBackground(on)
-        if (!on) _background.value = false else if (_status.value.running) keepGoing()
+        if (!on) _background.value = downloading else if (_status.value.running) keepGoing()
     }
 
     fun setFolders(folders: List<String>) {
@@ -108,7 +113,7 @@ class ContentSearch(private val app: FichiersApp) {
     /** Retrouver aussi les photos par ce qu'elles montrent. Éteint : ce qui est déjà fait est gardé, « Effacer l'index » l'enlève. */
     fun setPhotos(on: Boolean) {
         store.setContentPhotos(on)
-        if (on) fetchModel() else { fetching?.cancel(); _fetch.value = Fetch.Idle }
+        if (on) fetchModel() else { fetching?.cancel(); _fetch.value = Fetch.Idle; if (work?.isActive != true) _background.value = false }
         settingsChanged()
     }
 
@@ -117,16 +122,36 @@ class ContentSearch(private val app: FichiersApp) {
     fun fetchModel() {
         if (!store.contentOn.value || !store.contentPhotos.value || !model.supported || model.ready || _fetch.value is Fetch.Running) return
         _fetch.value = Fetch.Running(0f)
+        // Demandé à l'instant par la personne : il continue si elle quitte l'appli, même « Continuer appli fermée » éteint
+        if (visible) hold()
         val before = fetching
         fetching = app.scope.launch(Dispatchers.IO) {
             before?.join()
             _fetch.value = try {
                 var shown = 0f
-                model.fetch { p -> if (p - shown >= 0.01f && isActive) { shown = p; _fetch.value = Fetch.Running(p) } }
+                var tries = 0
+                while (true) try {
+                    model.fetch { p -> if (p - shown >= 0.01f && isActive) { shown = p; tries = 0; _fetch.value = Fetch.Running(p) } }
+                    break
+                } catch (e: java.io.IOException) {
+                    // Réseau perdu un moment (tunnel, passage du Wi-Fi à la 4G) : personne ne regarde, on réessaie seul
+                    if (++tries > 6) throw e
+                    delay(tries * 5_000L)
+                }
                 Fetch.Idle
             } catch (e: CancellationException) { throw e } catch (_: Exception) { Fetch.Failed }
-            if (model.ready) start(now = true)
+            downloaded()
         }
+    }
+
+    private val downloading get() = _fetch.value is Fetch.Running
+
+    /** Fini ou abandonné : l'analyse prend la suite si elle en a le droit, sinon la notification s'en va. */
+    @Synchronized
+    private fun downloaded() {
+        if (model.ready && active && (visible || job != null || store.contentBackground.value)) start(now = true)
+        if (work?.isActive != true || !store.contentBackground.value) _background.value = false
+        schedule()
     }
 
     /** Efface l'index et éteint la recherche dans le contenu. */
@@ -135,6 +160,7 @@ class ContentSearch(private val app: FichiersApp) {
         store.setContentPhotos(false)
         fetching?.cancel()
         _fetch.value = Fetch.Idle
+        _background.value = false
         val download = fetching
         settingsChanged()
         val before = last
@@ -164,13 +190,20 @@ class ContentSearch(private val app: FichiersApp) {
 
     fun onAppHidden() {
         visible = false
-        if (job == null && !_background.value) stop()
+        // Le téléchargement seul ne donne pas à l'analyse le droit de continuer
+        if (job == null && !(_background.value && store.contentBackground.value)) stop()
         schedule()
     }
 
     /** L'analyse continuera appli fermée. Seulement appli visible : Android refuse de démarrer ce service depuis l'arrière-plan. */
     private fun keepGoing() {
-        if (!active || !visible || !store.contentBackground.value || _background.value || sparing()) return
+        if (!active || !visible || !store.contentBackground.value || sparing()) return
+        hold()
+    }
+
+    /** Demande à Android de garder l'appli en vie, avec la notification. */
+    private fun hold() {
+        if (_background.value) return
         _background.value = true
         // Refusé (appli quittée à l'instant) : comme avant, elle s'arrête avec l'appli
         if (runCatching { app.startForegroundService(Intent(app, IndexService::class.java)) }.isFailure) {
@@ -181,6 +214,8 @@ class ContentSearch(private val app: FichiersApp) {
 
     /** « Arrêter » dans la notification : reprendra à la prochaine ouverture, ou en charge. */
     internal fun stopBackground() {
+        // Téléchargement compris : ce qui est reçu est gardé, il reprendra à la prochaine ouverture
+        if (downloading) { fetching?.cancel(); _fetch.value = Fetch.Idle }
         _background.value = false
         if (job == null) stop()
         schedule()
@@ -255,7 +290,7 @@ class ContentSearch(private val app: FichiersApp) {
             finally {
                 reader.close()
                 _status.value = _status.value.copy(running = false, current = null)
-                _background.value = false
+                _background.value = downloading
             }
         }.also { last = it }
     }

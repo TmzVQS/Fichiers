@@ -59,6 +59,7 @@ class VisionModel(context: Context) {
                 if (part.length() > p.size) part.delete()
                 if (part.length() < p.size) {
                     val from = part.length()
+                    progress((before + from).toFloat() / total)
                     val request = Request.Builder().url(SOURCE + p.name).header("User-Agent", Http.userAgent).header("Accept-Encoding", "identity")
                         .apply { if (from > 0) header("Range", "bytes=$from-") }.build()
                     Http.client.newCall(request).execute().use { r ->
