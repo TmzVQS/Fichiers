@@ -105,6 +105,27 @@ class Reader(private val context: Context) {
         }
     }
 
+    // ------------------------------------------------------------------ Ce que montre une photo
+
+    private val vision by lazy { Vision(VisionModel(context)) }
+
+    /** Ce que montre l'image ([Look.pack]), ou null si elle est illisible ou minuscule. */
+    fun look(file: File): ByteArray? {
+        if (DocText.family(file.name) != DocText.Family.IMAGE || file.length() !in 1..DocText.maxSize(DocText.Family.IMAGE)) return null
+        val bmp = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, info, _ ->
+                val w = info.size.width; val h = info.size.height
+                if (w.toLong() * h > MAX_IMAGE_PIXELS || minOf(w, h) < 64) throw TooBig()
+                // Une petite image suffit : décodage bien plus rapide
+                val k = (320.0 / minOf(w, h)).coerceAtMost(1.0).coerceAtMost(4096.0 / maxOf(w, h))
+                d.setTargetSize((w * k).toInt().coerceAtLeast(1), (h * k).toInt().coerceAtLeast(1))
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                d.setOnPartialImageListener { true }
+            }
+        } catch (_: IOException) { return null } catch (_: TooBig) { return null } catch (_: IllegalArgumentException) { return null }
+        return try { Look.pack(vision.image(bmp)) } finally { bmp.recycle() }
+    }
+
     // ------------------------------------------------------------------ Images
 
     private class TooBig : RuntimeException()

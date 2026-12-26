@@ -75,6 +75,8 @@ android {
             // Ailleurs (x86), l'appli marche pareil, sans lire les scans.
             useLegacyPackaging = true
             listOf("tesseract", "leptonica", "jpeg", "pngx").forEach { excludes += setOf("lib/x86/lib$it.so", "lib/x86_64/lib$it.so") }
+            // Reconnaissance des photos : téléphones 64 bits seulement (15 Mo au lieu de 60)
+            listOf("x86", "x86_64", "armeabi-v7a").forEach { excludes += "lib/$it/libonnxruntime*.so" }
         }
     }
 
@@ -106,6 +108,7 @@ dependencies {
     implementation(libs.junrar)
     implementation(libs.biometric)
     implementation(libs.tesseract)
+    implementation(libs.onnxruntime)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

@@ -356,9 +356,19 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
         val seen = results.mapTo(HashSet()) { it.path }
         s.inside.orEmpty().filter { (e, _) -> vm.accepts(e) && e.path !in seen }
     }
-    val everything = remember(results, inside) { results + inside.map { it.first } }
+    // Par ce qu'elles montrent : sans répéter celles déjà trouvées par leur nom ou leur texte
+    val photos = remember(s.photos, inside, results) {
+        val seen = results.mapTo(HashSet()) { it.path }.apply { inside.forEach { add(it.first.path) } }
+        s.photos.filter { vm.accepts(it) && it.path !in seen }
+    }
+    val perRow = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 22) / 118).coerceAtLeast(3)
+    val shownPhotos = if (s.allPhotos || s.kind == Kind.IMAGE || photos.size <= 2 * perRow) photos else photos.take(2 * perRow)
+    val everything = remember(results, inside, photos) { results + photos + inside.map { it.first } }
+    val photosOn by vm.store.contentPhotos.collectAsState()
     val contentOn by vm.store.contentOn.collectAsState()
-    val offer: (@Composable () -> Unit)? = if (contentOn || vm.pickMode != null) null else ({ OfferContentSearch { vm.push(Screen.ContentSearch) } })
+    val offer: (@Composable () -> Unit)? = if (vm.pickMode != null || (contentOn && (photosOn || !vm.content.photosSupported))) null
+        else if (contentOn) ({ OfferContentSearch(true) { vm.push(Screen.ContentSearch) } })
+        else ({ OfferContentSearch(false) { vm.push(Screen.ContentSearch) } })
     val (listState, gridState) = rememberScroll(vm, "recherche:${s.query}:${s.kind}", s.results != null)
     Selectable(vm, everything, showDialog) {
         if (selection.isNotEmpty()) SelectionBar(vm, everything, showDialog, onVault)
@@ -377,8 +387,9 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
         }
         if (s.searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         when {
-            s.results == null && inside.isEmpty() -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                EmptyState(Icons.Rounded.Search, "Recherche dans tout le téléphone", if (contentOn) "Tape au moins 2 lettres du nom, ou des mots écrits dans le document." else "Tape au moins 2 lettres du nom.")
+            s.results == null && inside.isEmpty() && photos.isEmpty() -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                EmptyState(Icons.Rounded.Search, "Recherche dans tout le téléphone", if (contentOn && photosOn) "Tape un nom, des mots écrits dans le document, ou ce que montre la photo : « plage », « chien »…"
+                    else if (contentOn) "Tape au moins 2 lettres du nom, ou des mots écrits dans le document." else "Tape au moins 2 lettres du nom.")
                 offer?.invoke()
             }
             everything.isEmpty() && !s.searching -> Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -386,8 +397,18 @@ fun SearchScreen(vm: MainViewModel, onOpen: (Entry, List<Entry>) -> Unit, showDi
                 offer?.invoke()
             }
             else -> EntryList(results, details, selection, false, onClick = { onOpen(it, everything) }, onLongClick = { vm.toggleSelect(it.path) },
-                listState = listState, gridState = gridState, showPath = true, footer = if (inside.isEmpty()) null else ({
-                    item(key = "contenu") { SectionLabel("Dans le contenu") }
+                listState = listState, gridState = gridState, showPath = true, footer = if (inside.isEmpty() && photos.isEmpty()) null else ({
+                    if (photos.isNotEmpty()) item(key = "photos") { SectionLabel("Sur les photos") }
+                    itemsIndexed(shownPhotos.chunked(perRow), key = { _, row -> "photo:" + row.first().path }) { _, row ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { e -> Box(Modifier.weight(1f)) { GridCell(e, e.path in selection, selection.isNotEmpty(), { onOpen(e, everything) }, { vm.toggleSelect(e.path) }) } }
+                            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    if (shownPhotos.size < photos.size) item(key = "toutes") {
+                        OutlinedButton(onClick = { vm.showAllPhotos() }, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { Text("Voir les ${photos.size} photos") }
+                    }
+                    if (inside.isNotEmpty()) item(key = "contenu") { SectionLabel("Dans le contenu") }
                     itemsIndexed(inside, key = { _, it -> it.first.path }) { i, (e, text) ->
                         EntryRow(e, null, e.path in selection, selection.isNotEmpty(), true, { onOpen(e, everything) }, { vm.toggleSelect(e.path) }, excerpt = excerpt(text), first = i == 0, last = i == inside.lastIndex)
                     }

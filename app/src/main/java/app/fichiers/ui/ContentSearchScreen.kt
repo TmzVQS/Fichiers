@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fichiers.content.ContentSearch
 import app.fichiers.content.Query
 import app.fichiers.data.Fs
 import app.fichiers.data.Volumes
@@ -68,9 +70,11 @@ internal fun excerpt(snippet: String): AnnotatedString {
 
 /** Sous une recherche sans résultat : la fonction existe, éteinte. */
 @Composable
-internal fun OfferContentSearch(onClick: () -> Unit) {
+/** [photos] : le contenu est déjà cherché, il reste à proposer les photos. */
+internal fun OfferContentSearch(photos: Boolean, onClick: () -> Unit) {
     MenuCard(Modifier.padding(horizontal = 16.dp)) {
-        MenuRow(Icons.Rounded.FindInPage, Color(0xFF0E8C8A), "Chercher aussi dans le contenu", "Retrouver une facture ou un scan par ce qui est écrit dedans", onClick = onClick)
+        if (photos) MenuRow(Icons.Rounded.ImageSearch, Color(0xFFB4488F), "Retrouver aussi les photos", "Par ce qu'elles montrent : « plage », « chien », « voiture rouge »…", onClick = onClick)
+        else MenuRow(Icons.Rounded.FindInPage, Color(0xFF0E8C8A), "Chercher aussi dans le contenu", "Retrouver une facture ou un scan par ce qui est écrit dedans", onClick = onClick)
     }
 }
 
@@ -104,6 +108,8 @@ fun ContentSearchScreen(vm: MainViewModel) {
     val background by vm.store.contentBackground.collectAsState()
     val chosen by vm.store.contentFolders.collectAsState()
     val s by vm.content.status.collectAsState()
+    val photos by vm.store.contentPhotos.collectAsState()
+    val fetch by vm.content.fetch.collectAsState()
     var erase by remember { mutableStateOf(false) }
     val first = remember { chosen }
     val folders by produceState<List<FolderChoice>>(emptyList()) { value = withContext(Dispatchers.IO) { folderChoices(context, first) } }
@@ -117,11 +123,24 @@ fun ContentSearchScreen(vm: MainViewModel) {
             item {
                 Spacer(Modifier.height(8.dp))
                 MenuCard(inset = 16.dp) { SwitchRow("Chercher dans le contenu", "Tape « facture EDF » : le document sort, même s'il s'appelle IMG_2031.jpg", on) { vm.content.setOn(it) }
+                    if (on && vm.content.photosSupported) SwitchRow("Reconnaître les photos", "Tape « plage », « chien » ou « voiture rouge » : les photos qui en montrent sortent. Télécharge 90 Mo, une seule fois.", photos) { vm.content.setPhotos(it) }
                     if (on) SwitchRow("Continuer appli fermée", "Notification discrète, sans son, avec l'avancement", background) { vm.content.setBackground(it) } }
+                val f = fetch
+                if (on && photos && f != ContentSearch.Fetch.Idle) { Spacer(Modifier.height(12.dp)); SoftCard {
+                    if (f is ContentSearch.Fetch.Running) {
+                        Text("Téléchargement : ${(f.progress * 100).toInt()} %", fontWeight = FontWeight.SemiBold)
+                        LinearProgressIndicator({ f.progress }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                        Text("L'analyse des photos commencera juste après.", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
+                    } else {
+                        Text("Téléchargement interrompu", fontWeight = FontWeight.SemiBold)
+                        Text("Vérifie la connexion et la place libre (90 Mo). Il reprendra où il en était.", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
+                        OutlinedButton(onClick = { vm.content.fetchModel() }, modifier = Modifier.padding(top = 10.dp)) { Text("Réessayer") }
+                    }
+                } }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "Fichiers lit le texte des PDF, des documents (Word, LibreOffice, tableurs, texte) et ce qui est écrit sur les scans, photos et captures d'écran.",
-                        "Tout se fait sur ce téléphone, rien n'est envoyé. Le texte lu est gardé dans la mémoire privée de l'appli, jamais dans les sauvegardes.",
+                        "Tout se fait sur ce téléphone, aucune photo ni aucun document n'est envoyé. Ce qui est lu est gardé dans la mémoire privée de l'appli, jamais dans les sauvegardes.",
                         "Le coffre-fort, la corbeille, les fichiers cachés et les dossiers masqués aux galeries (.nomedia) ne sont jamais lus.",
                         (if (background) "L'analyse commence quand Fichiers est ouvert et continue quand tu le quittes, à un rythme ménagé (pause si le téléphone chauffe, arrêt si la batterie est faible). Elle avance aussi en charge."
                         else "L'analyse avance quand Fichiers est ouvert, ou en charge.") + " La première fois peut être longue s'il y a beaucoup de photos.",
@@ -145,7 +164,7 @@ fun ContentSearchScreen(vm: MainViewModel) {
                         Text(s.current.orEmpty(), fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
                     s.indexed?.let { n ->
-                        Text(if (n == 0) "Aucun document dans l'index" else "${plural(n, "document")} avec du texte · ${Fs.formatSize(s.bytes)}", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
+                        Text(if (n == 0 && s.photos == 0) "Aucun document dans l'index" else "${plural(n, "document")} avec du texte" + (if (s.photos > 0) " · ${plural(s.photos, "photo")} à retrouver" else "") + " · ${Fs.formatSize(s.bytes)}", fontSize = 13.sp, lineHeight = 17.sp, color = c.onSurfaceVariant)
                     }
                     FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (on) OutlinedButton(onClick = { vm.content.setPaused(!paused) }) { Text(if (paused) "Reprendre" else "Mettre en pause") }
@@ -169,7 +188,7 @@ fun ContentSearchScreen(vm: MainViewModel) {
     }
     if (erase) Alert(onDismissRequest = { erase = false }, danger = true,
         title = { Text("Effacer l'index ?") },
-        text = { Text("Le texte lu est effacé et la recherche dans le contenu s'éteint. Tes fichiers ne changent pas.") },
+        text = { Text("Tout ce qui a été lu est effacé (et le téléchargement de 90 Mo, s'il a été fait), et la recherche dans le contenu s'éteint. Tes fichiers ne changent pas.") },
         confirmButton = { TextButton(onClick = { erase = false; vm.content.erase() }) { Text("Effacer") } },
         dismissButton = { TextButton(onClick = { erase = false }) { Text("Annuler") } })
 }

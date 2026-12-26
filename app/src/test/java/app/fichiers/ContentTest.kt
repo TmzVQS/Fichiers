@@ -1,7 +1,9 @@
 package app.fichiers
 
 import app.fichiers.content.DocText
+import app.fichiers.content.FrenchQuery
 import app.fichiers.content.Gray
+import app.fichiers.content.Look
 import app.fichiers.content.Markup
 import app.fichiers.content.PageImage
 import app.fichiers.content.Query
@@ -44,6 +46,42 @@ class ContentTest {
         assertEquals("\"or*\" \"not*\" \"near 2*\"", Query.match("OR NOT \"NEAR/2* -("))
         assertEquals("", Query.match("  *** \"' "))
         assertEquals("\"payer*\"", Query.match("à payer"))
+    }
+
+    // ---------------------------------------------------------------- Ce que montrent les photos
+
+    @Test fun photosEnFrancais() {
+        assertEquals("a photo of dog on beach", FrenchQuery.toEnglish("chien sur la plage"))
+        assertEquals("a photo of red car", FrenchQuery.toEnglish("voiture rouge"))
+        listOf("chien", "Voitures", "foret", "coucher de soleil", "rouge", "tableau blanc").forEach { assertTrue(it, FrenchQuery.knows(it)) }
+        listOf("dupont", "xyz", "la", "").forEach { assertFalse(it, FrenchQuery.knows(it)) }
+    }
+
+    @Test fun nomDeFichierPasUnePhoto() {
+        listOf("plage", "chien dans la neige", "île").forEach { assertTrue(it, Look.describes(it)) }
+        listOf("IMG_2031", "rapport.pdf", "12/2024", "ch", "facture 128", "a b").forEach { assertFalse(it, Look.describes(it)) }
+    }
+
+    @Test fun photosRangeesSansPerte() {
+        val r = Random(3)
+        repeat(50) {
+            // Quelques valeurs très grandes, comme les vraies
+            fun v() = Look.normalize(FloatArray(512) { (r.nextGaussian() * if (it % 100 == 0) 8 else 1).toFloat() })
+            val a = v(); val b = v()
+            val exact = a.indices.sumOf { (a[it] * b[it]).toDouble() }.toFloat()
+            assertEquals(exact, Look.score(a, Look.pack(b)), 0.006f)
+        }
+        assertEquals(-1f, Look.score(FloatArray(512), ByteArray(3)), 0f)
+        assertEquals(-1f, Look.score(FloatArray(4), Look.pack(FloatArray(4))), 0f)
+    }
+
+    @Test fun choixDesPhotos() {
+        // Sujet courant : tout ce qui dépasse le seuil ; sujet rare : les plus proches de la meilleure ; rien de proche : rien
+        assertEquals(listOf(3, 1, 2), Look.select(listOf(1 to .24f, 2 to .205f, 3 to .27f, 4 to .19f), true))
+        assertEquals(listOf(1, 2), Look.select(listOf(1 to .195f, 2 to .18f, 3 to .17f), true))
+        assertEquals(emptyList<Int>(), Look.select(listOf(1 to .17f), true))
+        assertEquals(listOf(3), Look.select(listOf(1 to .22f, 3 to .24f), false))
+        assertEquals(emptyList<Int>(), Look.select(emptyList<Pair<Int, Float>>(), true))
     }
 
     @Test fun extrait() {

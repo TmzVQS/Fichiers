@@ -46,6 +46,12 @@ class ReaderService : Service() {
                     val bytes = text?.let { t -> ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(t.toByteArray()) } }.toByteArray() }
                     if (bytes == null || bytes.size > 700_000) reply?.writeInt(0) else { reply?.writeInt(1); reply?.writeByteArray(bytes) }
                 }
+                LOOK -> {
+                    val path = data.readString() ?: return false
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                    val look = try { synchronized(reader) { reader.look(File(path)) } } catch (_: Throwable) { null }
+                    if (look == null) reply?.writeInt(0) else { reply?.writeInt(1); reply?.writeByteArray(look) }
+                }
                 else -> return super.onTransact(code, data, reply, flags)
             }
             return true
@@ -57,6 +63,7 @@ class ReaderService : Service() {
     companion object {
         const val PID = IBinder.FIRST_CALL_TRANSACTION
         const val READ = IBinder.FIRST_CALL_TRANSACTION + 1
+        const val LOOK = IBinder.FIRST_CALL_TRANSACTION + 2
     }
 }
 
@@ -65,6 +72,8 @@ class ReaderClient(private val context: Context) {
 
     sealed interface Result {
         data class Text(val text: String) : Result
+        /** Ce que montre la photo ([app.fichiers.content.Look]). */
+        class Seen(val look: ByteArray) : Result
         /** Abîmé, chiffré, trop gros. */
         data object Unreadable : Result
         /** Le lecteur est tombé ou n'a pas répondu à temps : la faute de ce fichier, ou du téléphone à court de mémoire. */
@@ -76,7 +85,13 @@ class ReaderClient(private val context: Context) {
     private class Link(val connection: ServiceConnection, val binder: IBinder, val pid: Int)
     @Volatile private var link: Link? = null
 
-    suspend fun read(file: File): Result = withContext(Dispatchers.IO) {
+    suspend fun read(file: File): Result = ask(ReaderService.READ, file) { r ->
+        Result.Text(GZIPInputStream(r.createByteArray()!!.inputStream()).use { it.readBytes() }.decodeToString())
+    }
+
+    suspend fun look(file: File): Result = ask(ReaderService.LOOK, file) { Result.Seen(it.createByteArray()!!) }
+
+    private suspend fun ask(what: Int, file: File, answer: (Parcel) -> Result): Result = withContext(Dispatchers.IO) {
         val l = connect() ?: return@withContext Result.NoReader
         coroutineScope {
             // Annulation ou délai dépassé : l'appel ci-dessous ne rend la main que si le processus s'arrête
@@ -85,8 +100,8 @@ class ReaderClient(private val context: Context) {
             val data = Parcel.obtain(); val reply = Parcel.obtain()
             val r = try {
                 data.writeString(file.path)
-                l.binder.transact(ReaderService.READ, data, reply, 0)
-                if (reply.readInt() == 1) Result.Text(GZIPInputStream(reply.createByteArray()!!.inputStream()).use { it.readBytes() }.decodeToString()) else Result.Unreadable
+                l.binder.transact(what, data, reply, 0)
+                if (reply.readInt() == 1) answer(reply) else Result.Unreadable
             } catch (_: RemoteException) { close(); Result.Lost } finally { busy = null; data.recycle(); reply.recycle() }
             watch.cancel()
             currentCoroutineContext().ensureActive()

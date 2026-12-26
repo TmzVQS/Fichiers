@@ -51,6 +51,7 @@ fun SettingsScreen(vm: MainViewModel) {
     val trash by vm.store.useTrash.collectAsState()
     val auto by vm.store.autoCheckUpdates.collectAsState()
     val inside by vm.store.contentOn.collectAsState()
+    val photos by vm.store.contentPhotos.collectAsState()
     val theme by vm.store.theme.collectAsState()
     val update by vm.updater.state.collectAsState()
     var look by remember { mutableStateOf(false) }
@@ -72,7 +73,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 GroupLabel("Recherche")
                 MenuCard {
                     MenuRow(Icons.Rounded.FindInPage, Color(0xFF0E8C8A), "Recherche dans le contenu",
-                        if (inside) "Allumée : le texte des documents, scans et photos est cherché aussi" else "Éteinte : seuls les noms de fichiers sont cherchés") { vm.push(Screen.ContentSearch) }
+                        if (inside) if (photos) "Allumée : le texte des documents et ce que montrent les photos" else "Allumée : le texte des documents, scans et photos est cherché aussi" else "Éteinte : seuls les noms de fichiers sont cherchés") { vm.push(Screen.ContentSearch) }
                 }
             }
             item {

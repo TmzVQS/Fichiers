@@ -28,6 +28,10 @@ class ContentIndex(private val context: Context) {
             // Accents et majuscules ignorés ; le texte n'est rangé qu'une fois (dans docs)
             db.execSQL("CREATE VIRTUAL TABLE words USING fts4(content=\"docs\", name, text, tokenize=unicode61 \"remove_diacritics=1\")")
         }
+        /** Ce que montrent les photos : table ajoutée en 2.4.0, sans toucher au texte déjà lu. look : vide si illisible ou lecteur tombé. */
+        override fun onOpen(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS photos (path TEXT PRIMARY KEY, size INTEGER, modified INTEGER, tries INTEGER, look BLOB)")
+        }
         override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
             db.execSQL("DROP TABLE IF EXISTS words"); db.execSQL("DROP TABLE IF EXISTS docs"); onCreate(db)
         }
@@ -56,6 +60,48 @@ class ContentIndex(private val context: Context) {
             while (c.moveToNext()) out[c.getString(0)] = Known(c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4))
         }
         return out
+    }
+
+    /** Photos déjà regardées : (taille, date, essais ratés ; 0 si c'est réglé). */
+    @Synchronized
+    fun looked(): Map<String, Known> {
+        if (!exists) return emptyMap()
+        val out = HashMap<String, Known>()
+        db.rawQuery("SELECT path, size, modified, tries FROM photos", null).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = Known(c.getLong(1), c.getLong(2), 0, c.getInt(3))
+        }
+        return out
+    }
+
+    /** Photos qu'on peut retrouver par ce qu'elles montrent. */
+    @Synchronized
+    fun countPhotos(): Int = if (!exists) 0 else db.rawQuery("SELECT count(*) FROM photos WHERE look IS NOT NULL", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** Range ce que montre une photo ([look] null : illisible), sauf si elle a disparu ou changé pendant ce temps. */
+    @Synchronized
+    fun putPhoto(f: Scope.Found, look: ByteArray?, tries: Int) = db.atomic {
+        val now = File(f.path)
+        delete("photos", "path = ?", arrayOf(f.path))
+        if (now.length() != f.size || now.lastModified() != f.modified || !now.exists()) return@atomic
+        insertOrThrow("photos", null, ContentValues().apply {
+            put("path", f.path); put("size", f.size); put("modified", f.modified); put("tries", tries); put("look", look)
+        })
+    }
+
+    /** Photos qui montrent [text] (voir [Vision.text]), de la plus sûre à la moins sûre. */
+    @Synchronized
+    fun photos(text: FloatArray, known: Boolean, cancel: CancellationSignal, limit: Int = 200): List<Hit> {
+        if (!exists) return emptyList()
+        val all = ArrayList<Pair<Hit, Float>>()
+        db.rawQuery("SELECT path, size, modified, look FROM photos WHERE look IS NOT NULL", null, cancel).use { c ->
+            while (c.moveToNext()) {
+                cancel.throwIfCanceled()
+                val s = Look.score(text, c.getBlob(3))
+                // Loin de tout seuil : inutile de garder son chemin en mémoire
+                if (s > 0.15f) all += Hit(c.getString(0), c.getLong(1), c.getLong(2), "") to s
+            }
+        }
+        return Look.select(all, known).take(limit)
     }
 
     /** Fichiers dont le texte est dans l'index. */
@@ -95,7 +141,7 @@ class ContentIndex(private val context: Context) {
     @Synchronized
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty() || !exists) return
-        db.atomic { paths.forEach { remove(under, underArgs(it)) } }
+        db.atomic { paths.forEach { remove(under, underArgs(it)); delete("photos", under, underArgs(it)) } }
     }
 
     /** Un fichier ou un dossier a changé de place : son texte suit, sauf si [keep] refuse le nouvel endroit. */
@@ -115,6 +161,15 @@ class ContentIndex(private val context: Context) {
                 unlink("id = ?", arrayOf("$id"))
                 execSQL("UPDATE docs SET path = ?, name = CASE WHEN text = '' THEN '' ELSE ? END WHERE id = ?", arrayOf(to.path, to.name, id))
                 execSQL("INSERT INTO words(docid, name, text) SELECT id, name, text FROM docs WHERE id = ? AND text != ''", arrayOf(id))
+            }
+            val looks = ArrayList<Triple<String, Long, Long>>()
+            rawQuery("SELECT path, size, modified FROM photos WHERE $under", underArgs(old)).use { c ->
+                while (c.moveToNext()) looks += Triple(c.getString(0), c.getLong(1), c.getLong(2))
+            }
+            for ((path, size, modified) in looks) {
+                val to = File(new + path.removePrefix(old))
+                if (to.length() != size || to.lastModified() != modified || !keep(to)) delete("photos", "path = ?", arrayOf(path))
+                else execSQL("UPDATE OR REPLACE photos SET path = ? WHERE path = ?", arrayOf(to.path, path))
             }
         }
     }

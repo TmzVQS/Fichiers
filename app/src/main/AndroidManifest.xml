@@ -5,7 +5,7 @@
     <!-- Gestionnaire de fichiers : accès à tout le stockage partagé (Réglages › Accès à tous les fichiers) -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
-    <!-- Internet : uniquement pour vérifier et télécharger les mises à jour de Fichiers (GitHub) -->
+    <!-- Internet : mises à jour de Fichiers et, si on allume « Reconnaître les photos », son modèle (GitHub) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Progression des longues copies et de l'analyse des documents, même appli fermée -->

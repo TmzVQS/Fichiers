@@ -174,7 +174,7 @@ internal fun SelectMark(on: Boolean, modifier: Modifier = Modifier, onPhoto: Boo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GridCell(e: Entry, selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+internal fun GridCell(e: Entry, selected: Boolean, selecting: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Column(
         Modifier.clip(RoundedCornerShape(20.dp))

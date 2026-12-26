@@ -15,6 +15,7 @@ xz = "1.12"
 junrar = "8.1.2"
 biometric = "1.1.0"
 tesseract = "4.8.0"
+onnx = "1.32.0"
 junit = "4.13.2"
 json = "20260814"
 
@@ -41,6 +42,7 @@ xz = { module = "org.tukaani:xz", version.ref = "xz" }
 junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 tesseract = { module = "com.github.adaptech-cz.Tesseract4Android:tesseract4android", version.ref = "tesseract" }
+onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnx" }
 junit = { module = "junit:junit", version.ref = "junit" }
 json = { module = "org.json:json", version.ref = "json" }
 

@@ -77,7 +77,7 @@ class IndexService : Service() {
         val known = s.running && s.total > 0
         return NotificationCompat.Builder(this, FichiersApp.CHANNEL_CONTENT)
             .setSmallIcon(R.drawable.ic_stat_folder)
-            .setContentTitle("Analyse des documents")
+            .setContentTitle("Analyse des fichiers")
             .setContentText(if (known) "${s.done} sur ${s.total} fichiers" else "Préparation…")
             .setProgress(if (known) s.total else 0, if (known) s.done else 0, !known)
             .setContentIntent(open)

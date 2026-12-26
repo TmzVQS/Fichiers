@@ -69,6 +69,11 @@ class Store(context: Context) {
     val contentBackground: StateFlow<Boolean> = _contentBackground.asStateFlow()
     fun setContentBackground(on: Boolean) { sp.edit { putBoolean("content_background", on) }; _contentBackground.value = on }
 
+    private val _contentPhotos = bool("content_photos", false)
+    /** Retrouver aussi les photos par ce qu'elles montrent (demande un téléchargement, une fois). */
+    val contentPhotos: StateFlow<Boolean> = _contentPhotos.asStateFlow()
+    fun setContentPhotos(on: Boolean) { sp.edit { putBoolean("content_photos", on) }; _contentPhotos.value = on }
+
     /** Il reste des fichiers à lire (vrai tant que la première analyse n'est pas allée au bout). */
     var contentUnfinished: Boolean
         get() = sp.getBoolean("content_unfinished", true)

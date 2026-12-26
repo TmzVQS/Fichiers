@@ -361,7 +361,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** [inside] : trouvés par leur contenu, avec le passage (null : pas encore cherché, ou fonction éteinte). */
     data class SearchState(val query: String = "", val kind: Kind? = null, val results: List<Entry>? = null, val searching: Boolean = false,
-        val inside: List<Pair<Entry, String>>? = null)
+        val inside: List<Pair<Entry, String>>? = null,
+        /** Photos trouvées par ce qu'elles montrent. */
+        val photos: List<Entry> = emptyList(),
+        /** « Voir les … photos » : toutes montrées, aussi au retour d'une photo ouverte. */
+        val allPhotos: Boolean = false)
+
+    fun showAllPhotos() = _search.update { it.copy(allPhotos = true) }
 
     private val _search = MutableStateFlow(SearchState())
     val search: StateFlow<SearchState> = _search.asStateFlow()
@@ -371,12 +377,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var insideCancel: android.os.CancellationSignal? = null
 
     fun setSearch(query: String, kind: Kind? = _search.value.kind) {
-        _search.update { it.copy(query = query, kind = kind) }
+        _search.update { it.copy(query = query, kind = kind, allPhotos = false) }
         searchJob?.cancel()
         insideJob?.cancel()
         insideCancel?.cancel()
         val q = query.trim()
-        if (q.length < 2) { _search.update { it.copy(results = null, searching = false, inside = null) }; return }
+        if (q.length < 2) { _search.update { it.copy(results = null, searching = false, inside = null, photos = emptyList()) }; return }
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             delay(250) // fin de frappe
             _search.update { it.copy(searching = true) }
@@ -416,7 +422,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Dans le contenu des documents, à côté de la recherche par nom (qui n'attend jamais après). */
     private fun searchInside(q: String, kind: Kind?) {
-        if (!store.contentOn.value) { _search.update { it.copy(inside = null) }; return }
+        if (!store.contentOn.value) { _search.update { it.copy(inside = null, photos = emptyList()) }; return }
         val cancel = android.os.CancellationSignal().also { insideCancel = it }
         insideJob = viewModelScope.launch(Dispatchers.IO) {
             // Les noms d'abord : la recherche habituelle ne partage pas le disque avec celle-ci (sauf si elle s'éternise)
@@ -425,6 +431,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .map { Entry(File(it.path), false, it.size, it.modified) to it.snippet }.filter { (e, _) -> kindMatches(e, kind) }
             ensureActive()
             _search.update { it.copy(inside = hits) }
+            val photos = if (kind != null && kind != Kind.IMAGE) emptyList() else runCatching { content.photos(q, cancel) }.getOrDefault(emptyList())
+                .map { Entry(File(it.path), false, it.size, it.modified) }
+            ensureActive()
+            _search.update { it.copy(photos = photos) }
         }
     }
 

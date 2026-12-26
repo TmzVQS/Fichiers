@@ -46,11 +46,28 @@ class ContentSearch(private val app: FichiersApp) {
         /** Fichiers dont le texte est dans l'index, et taille de l'index (null : pas encore compté). */
         val indexed: Int? = null,
         val bytes: Long = 0,
+        /** Photos reconnues. */
+        val photos: Int = 0,
     )
+
+    /** Téléchargement du modèle qui reconnaît les photos. */
+    sealed interface Fetch {
+        data object Idle : Fetch
+        data class Running(val progress: Float) : Fetch
+        data object Failed : Fetch
+    }
 
     private val store = app.store
     private val index = ContentIndex(app)
     private val reader = ReaderClient(app)
+    private val model = VisionModel(app)
+    private val vision by lazy { Vision(model) }
+
+    /** Ce téléphone peut reconnaître les photos. */
+    val photosSupported get() = model.supported
+    private val _fetch = MutableStateFlow<Fetch>(Fetch.Idle)
+    val fetch: StateFlow<Fetch> = _fetch.asStateFlow()
+    private var fetching: Job? = null
 
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
@@ -88,15 +105,45 @@ class ContentSearch(private val app: FichiersApp) {
         settingsChanged()
     }
 
+    /** Retrouver aussi les photos par ce qu'elles montrent. Éteint : ce qui est déjà fait est gardé, « Effacer l'index » l'enlève. */
+    fun setPhotos(on: Boolean) {
+        store.setContentPhotos(on)
+        if (on) fetchModel() else { fetching?.cancel(); _fetch.value = Fetch.Idle }
+        settingsChanged()
+    }
+
+    /** Télécharge le modèle s'il manque ; l'analyse des photos suit d'elle-même. */
+    @Synchronized
+    fun fetchModel() {
+        if (!store.contentOn.value || !store.contentPhotos.value || !model.supported || model.ready || _fetch.value is Fetch.Running) return
+        _fetch.value = Fetch.Running(0f)
+        val before = fetching
+        fetching = app.scope.launch(Dispatchers.IO) {
+            before?.join()
+            _fetch.value = try {
+                var shown = 0f
+                model.fetch { p -> if (p - shown >= 0.01f && isActive) { shown = p; _fetch.value = Fetch.Running(p) } }
+                Fetch.Idle
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { Fetch.Failed }
+            if (model.ready) start(now = true)
+        }
+    }
+
     /** Efface l'index et éteint la recherche dans le contenu. */
     fun erase() {
         store.setContentOn(false)
+        store.setContentPhotos(false)
+        fetching?.cancel()
+        _fetch.value = Fetch.Idle
+        val download = fetching
         settingsChanged()
         val before = last
         app.scope.launch(Dispatchers.IO) {
             // L'analyse en cours s'arrête d'abord : elle ne doit rien réécrire après
-            before?.join()
+            before?.join(); download?.join()
             index.erase()
+            vision.close()
+            model.erase()
             store.contentUnfinished = true
             _status.value = Status(indexed = 0)
         }
@@ -108,6 +155,8 @@ class ContentSearch(private val app: FichiersApp) {
 
     fun onAppVisible() {
         visible = true
+        // Téléchargement coupé en quittant l'appli : il reprend où il en était
+        fetchModel()
         // Analyse commencée en charge, appli fermée : elle pourra continuer une fois débranché
         if (_status.value.running) keepGoing()
         start(now = false)
@@ -218,12 +267,13 @@ class ContentSearch(private val app: FichiersApp) {
     /** Retire de l'index ce qui n'existe plus ou n'a plus le droit d'y être. Renvoie ce qui reste. */
     private fun tidy(): Map<String, ContentIndex.Known> {
         val known = index.known()
-        if (known.isEmpty()) return known
+        val paths = known.keys + index.looked().keys
+        if (paths.isEmpty()) return known
         val folders = store.contentFolders.value
         // Carte SD ou clé USB retirée : ses fichiers ne sont pas « supprimés », leur texte attend son retour
         val mounted = Volumes.list(app).map { it.root.path + "/" }
         val quiet = HashMap<String?, Boolean>()
-        val gone = known.keys.filter { p ->
+        val gone = paths.filter { p ->
             if (!Scope.accepts(p, folders)) return@filter true
             if (mounted.none { p.startsWith(it) }) return@filter false
             val f = File(p)
@@ -239,10 +289,18 @@ class ContentSearch(private val app: FichiersApp) {
         val known = tidy()
         refresh()
         if (!active) return
-        val todo = Scope.walk(store.contentFolders.value) { !context.isActive }.filter { f ->
+        fun unread(f: Scope.Found): Boolean {
             val k = known[f.path]
-            k == null || k.size != f.size || k.modified != f.modified || (k.state == LOST && k.tries < MAX_TRIES)
+            return k == null || k.size != f.size || k.modified != f.modified || (k.state == LOST && k.tries < MAX_TRIES)
         }
+        val photos = store.contentPhotos.value && model.ready
+        val looked = if (photos) index.looked() else emptyMap()
+        fun unseen(f: Scope.Found): Boolean {
+            if (!photos || f.family != DocText.Family.IMAGE) return false
+            val k = looked[f.path]
+            return k == null || k.size != f.size || k.modified != f.modified || k.tries in 1 until MAX_TRIES
+        }
+        val todo = Scope.walk(store.contentFolders.value) { !context.isActive }.filter { unread(it) || unseen(it) }
         context.ensureActive()
         _status.value = _status.value.copy(running = todo.isNotEmpty(), done = 0, total = todo.size, lowBattery = false)
         if (todo.isNotEmpty()) { store.contentUnfinished = true; keepGoing() }
@@ -255,9 +313,20 @@ class ContentSearch(private val app: FichiersApp) {
             // Déplacé ou supprimé depuis le début du tour
             if (!File(f.path).exists()) continue
             val began = SystemClock.elapsedRealtime()
-            val r = reader.read(File(f.path))
+            if (unseen(f)) {
+                val r = reader.look(File(f.path))
+                context.ensureActive()
+                when (r) {
+                    is ReaderClient.Result.Seen -> index.putPhoto(f, r.look, 0)
+                    ReaderClient.Result.Lost -> index.putPhoto(f, null, (looked[f.path]?.takeIf { it.size == f.size && it.modified == f.modified }?.tries ?: 0) + 1)
+                    ReaderClient.Result.NoReader -> { _status.value = _status.value.copy(running = false, current = null); return }
+                    else -> index.putPhoto(f, null, 0)
+                }
+            }
+            val r = if (unread(f)) reader.read(File(f.path)) else null
             context.ensureActive()
             when (r) {
+                null, is ReaderClient.Result.Seen -> {}
                 is ReaderClient.Result.Text -> index.put(f, r.text, if (r.text.isEmpty()) NOTHING else READ, tries)
                 ReaderClient.Result.Unreadable -> index.put(f, "", NOTHING, tries)
                 ReaderClient.Result.Lost -> index.put(f, "", LOST, tries + 1)
@@ -284,7 +353,7 @@ class ContentSearch(private val app: FichiersApp) {
     }
 
     /** Relit le nombre de fichiers et la taille de l'index. */
-    fun refresh() { runCatching { _status.value = _status.value.copy(indexed = index.count(), bytes = index.bytes) } }
+    fun refresh() { runCatching { _status.value = _status.value.copy(indexed = index.count(), bytes = index.bytes, photos = index.countPhotos()) } }
 
     // ------------------------------------------------------------------ Changements faits dans Fichiers
 
@@ -330,6 +399,30 @@ class ContentSearch(private val app: FichiersApp) {
         val (there, gone) = hits.partition { File(it.path).exists() }
         if (gone.isNotEmpty()) recheck()
         return there.filter { Scope.accepts(it.path, folders) }
+    }
+
+    private var lastWords: Pair<String, FloatArray>? = null
+    private var resting: Job? = null
+
+    /** Photos qui montrent ce que décrit [text] (« plage », « chien dans la neige »), de la plus sûre à la moins sûre. */
+    fun photos(text: String, cancel: CancellationSignal): List<Hit> {
+        if (!store.contentOn.value || !store.contentPhotos.value || !Look.describes(text) || !model.ready || index.countPhotos() == 0) return emptyList()
+        val folders = store.contentFolders.value
+        val hits = index.photos(words(FrenchQuery.toEnglish(text)), FrenchQuery.knows(text), cancel)
+        val (there, gone) = hits.partition { File(it.path).exists() }
+        if (gone.isNotEmpty()) recheck()
+        return there.filter { Scope.accepts(it.path, folders) }
+    }
+
+    @Synchronized
+    private fun words(english: String): FloatArray {
+        lastWords?.let { if (it.first == english) return it.second }
+        return vision.text(english).also {
+            lastWords = english to it
+            // Recherche finie : la mémoire du modèle est rendue
+            resting?.cancel()
+            resting = app.scope.launch { delay(20_000); vision.close() }
+        }
     }
 
     private companion object {
