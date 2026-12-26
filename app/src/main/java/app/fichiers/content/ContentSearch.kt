@@ -4,7 +4,9 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -29,7 +31,7 @@ import java.io.File
 /**
  * Recherche dans le contenu des documents (facultative, éteinte au départ) : tient l'index à jour quand Fichiers est
  * ouvert ou que le téléphone est en charge. Commencée appli ouverte, l'analyse continue quand on la quitte si
- * « Continuer appli fermée » est allumé ([IndexService], avec sa notification). Chaque fichier lu est enregistré aussitôt : une coupure
+ * « Continuer appli fermée » est allumé ([IndexService], avec sa notification) ; coupée par Android, elle repart seule. Chaque fichier lu est enregistré aussitôt : une coupure
  * ne fait rien perdre, on reprend au suivant.
  */
 class ContentSearch(private val app: FichiersApp) {
@@ -84,6 +86,8 @@ class ContentSearch(private val app: FichiersApp) {
     /** Quelque chose a changé pendant l'analyse : un tour de plus à la fin. */
     @Volatile private var again = false
     @Volatile private var lastPass = 0L
+    /** « Arrêter » touché : rien ne repart seul sur batterie avant la prochaine ouverture. */
+    private var halted by store::contentHalted
 
     private val active get() = store.contentOn.value && !store.contentPaused.value
 
@@ -101,6 +105,7 @@ class ContentSearch(private val app: FichiersApp) {
     fun setBackground(on: Boolean) {
         store.setContentBackground(on)
         if (!on) _background.value = downloading else if (_status.value.running) keepGoing()
+        schedule()
     }
 
     fun setFolders(folders: List<String>) {
@@ -181,6 +186,7 @@ class ContentSearch(private val app: FichiersApp) {
 
     fun onAppVisible() {
         visible = true
+        halted = false
         // Téléchargement coupé en quittant l'appli : il reprend où il en était
         fetchModel()
         // Analyse commencée en charge, appli fermée : elle pourra continuer une fois débranché
@@ -190,6 +196,8 @@ class ContentSearch(private val app: FichiersApp) {
 
     fun onAppHidden() {
         visible = false
+        // Quittée pendant qu'elle cherchait les nouveaux fichiers : il reste du travail, Android le reprendra
+        if (active && work?.isActive == true && store.contentBackground.value) store.contentUnfinished = true
         // Le téléchargement seul ne donne pas à l'analyse le droit de continuer
         if (job == null && !(_background.value && store.contentBackground.value)) stop()
         schedule()
@@ -212,11 +220,22 @@ class ContentSearch(private val app: FichiersApp) {
         }
     }
 
+    /** Mise à jour installée pendant une analyse : elle reprend tout de suite, avec sa notification (Android l'autorise à ce moment-là). */
+    internal fun onUpdated() {
+        if (visible || halted || !unfinished || !store.contentBackground.value || sparing()) return
+        hold()
+        fetchModel()
+        start(now = true)
+        schedule()
+    }
+
     /** « Arrêter » dans la notification : reprendra à la prochaine ouverture, ou en charge. */
     internal fun stopBackground() {
         // Téléchargement compris : ce qui est reçu est gardé, il reprendra à la prochaine ouverture
         if (downloading) { fetching?.cancel(); _fetch.value = Fetch.Idle }
         _background.value = false
+        halted = true
+        // Le rendez-vous sur batterie est annulé par schedule() ; celui de la charge garde le droit de travailler
         if (job == null) stop()
         schedule()
     }
@@ -228,28 +247,38 @@ class ContentSearch(private val app: FichiersApp) {
         schedule()
     }
 
-    /** Le téléphone est en charge : Android nous laisse travailler, appli fermée comprise. Faux : rien à faire. */
-    internal fun onCharging(j: ReadJob): Boolean {
+    /** Rendez-vous donné par Android : on peut travailler, appli fermée comprise. Faux : rien à faire. */
+    internal fun onGranted(j: ReadJob): Boolean {
         if (!active) return false
         job = j
         start(now = true)
         return true
     }
 
-    internal fun onUnplugged() { job = null; if (!visible && !_background.value) stop() }
+    /** Il reste des fichiers à lire. */
+    internal val unfinished get() = active && store.contentUnfinished
 
-    /** Rendez-vous donnés à Android : seulement en charge. */
+    /** Débranché, ou temps accordé écoulé. */
+    internal fun onRevoked() { job = null; if (!visible && !_background.value) stop() }
+
+    /** Rendez-vous donnés à Android : en charge, et sur batterie pour finir une analyse coupée (« Continuer appli fermée »). */
+    @Synchronized
     private fun schedule() {
         val js = app.getSystemService(JobScheduler::class.java) ?: return
-        if (!active) { js.cancel(JOB_NEXT); js.cancel(JOB_REGULAR); return }
+        if (!active) { js.cancel(JOB_NEXT); js.cancel(JOB_REGULAR); js.cancel(JOB_RESUME); return }
         val target = ComponentName(app, ReadJob::class.java)
         runCatching {
             // Régulier : les fichiers arrivés depuis, même si Fichiers n'est jamais ouvert
             if (js.getPendingJob(JOB_REGULAR) == null) js.schedule(JobInfo.Builder(JOB_REGULAR, target)
                 .setRequiresCharging(true).setPeriodic(6 * 3600_000L).setPersisted(true).build())
             // Ce qui reste à lire maintenant : dès la prochaine charge
-            if (_status.value.let { it.total > it.done } && js.getPendingJob(JOB_NEXT) == null) js.schedule(JobInfo.Builder(JOB_NEXT, target)
+            if ((store.contentUnfinished || _status.value.let { it.total > it.done }) && js.getPendingJob(JOB_NEXT) == null) js.schedule(JobInfo.Builder(JOB_NEXT, target)
                 .setRequiresCharging(true).setPersisted(true).build())
+            // Appli fermée par Android, mise à jour, redémarrage : l'analyse repart seule, sans attendre qu'on rouvre l'appli.
+            // Android accorde environ 10 min à la fois, puis la rappelle.
+            if (!store.contentBackground.value || halted) js.cancel(JOB_RESUME)
+            else if (store.contentUnfinished && js.getPendingJob(JOB_RESUME) == null) js.schedule(JobInfo.Builder(JOB_RESUME, target)
+                .setRequiresBatteryNotLow(true).setBackoffCriteria(60_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).setPersisted(true).build())
         }
     }
 
@@ -290,7 +319,9 @@ class ContentSearch(private val app: FichiersApp) {
             finally {
                 reader.close()
                 _status.value = _status.value.copy(running = false, current = null)
-                _background.value = downloading
+                // Sauf si une autre analyse a déjà pris la suite : la notification est à elle
+                val mine = currentCoroutineContext()[Job]
+                synchronized(this@ContentSearch) { if (last === mine) _background.value = downloading }
             }
         }.also { last = it }
     }
@@ -321,6 +352,8 @@ class ContentSearch(private val app: FichiersApp) {
 
     private suspend fun pass() {
         val context = currentCoroutineContext()
+        // Appli fermée et batterie faible : même pas un parcours des dossiers
+        if (!visible && sparing()) { _status.value = _status.value.copy(lowBattery = true); schedule(); return }
         val known = tidy()
         refresh()
         if (!active) return
@@ -381,7 +414,7 @@ class ContentSearch(private val app: FichiersApp) {
      * attend qu'il refroidisse. Appli ouverte ou téléphone en charge : à pleine vitesse, comme avant.
      */
     private suspend fun breathe(spentMs: Long) {
-        if (visible || job != null) return
+        if (visible) return
         val power = app.getSystemService(PowerManager::class.java)
         while (!visible && power != null && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) delay(20_000)
         if (!visible && app.getSystemService(BatteryManager::class.java)?.isCharging != true) delay((spentMs * 2).coerceAtMost(10_000))
@@ -460,17 +493,24 @@ class ContentSearch(private val app: FichiersApp) {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val READ = 0
         const val NOTHING = 1
         const val LOST = 2
         const val MAX_TRIES = 2
         const val JOB_REGULAR = 41
         const val JOB_NEXT = 42
+        const val JOB_RESUME = 43
     }
 }
 
-/** Réveillé par Android quand le téléphone est en charge, même appli fermée. */
+class UpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) (context.applicationContext as FichiersApp).content.onUpdated()
+    }
+}
+
+/** Réveillé par Android appli fermée : téléphone en charge, ou analyse coupée à finir. */
 class ReadJob : JobService() {
     /** Les deux rendez-vous peuvent tomber en même temps. */
     private val running = java.util.concurrent.CopyOnWriteArrayList<JobParameters>()
@@ -478,15 +518,15 @@ class ReadJob : JobService() {
 
     override fun onStartJob(p: JobParameters): Boolean {
         running += p
-        return search.onCharging(this).also { if (!it) running -= p }
+        return search.onGranted(this).also { if (!it) running -= p }
     }
 
     /** Débranché, ou temps accordé écoulé : on s'arrête, et on reprendra là où on en était. */
     override fun onStopJob(p: JobParameters): Boolean {
         running.removeAll { it.jobId == p.jobId }
-        if (running.isEmpty()) search.onUnplugged()
+        if (running.isEmpty()) search.onRevoked()
         return true
     }
 
-    internal fun done() { running.forEach { running -= it; jobFinished(it, false) } }
+    internal fun done() { running.forEach { running -= it; jobFinished(it, it.jobId == ContentSearch.JOB_RESUME && search.unfinished) } }
 }

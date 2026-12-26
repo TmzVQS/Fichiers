@@ -79,6 +79,11 @@ class Store(context: Context) {
         get() = sp.getBoolean("content_unfinished", true)
         set(v) { if (v != contentUnfinished) sp.edit { putBoolean("content_unfinished", v) } }
 
+    /** « Arrêter » touché dans la notification : gardé même si l'appli est relancée par Android, jusqu'à la prochaine ouverture. */
+    var contentHalted: Boolean
+        get() = sp.getBoolean("content_halted", false)
+        set(v) { if (v != contentHalted) sp.edit { putBoolean("content_halted", v) } }
+
     private val _contentFolders = MutableStateFlow(if (sp.contains("content_folders")) readList("content_folders")
         else listOf("Documents", "Download", "DCIM", "Pictures").map { java.io.File(Volumes.internalRoot, it).path })
     /** Dossiers analysés (chemins). */

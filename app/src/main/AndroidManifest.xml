@@ -104,5 +104,13 @@
         <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
+        <!-- Fichiers vient d'être mis à jour : une analyse coupée reprend -->
+        <receiver
+            android:name=".content.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
